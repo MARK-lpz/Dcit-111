@@ -1,0 +1,63 @@
+/* Reusable UI elements: buttons, tables and badges, forms, modal and tabs, toast. */
+/* Buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 16px; border-radius: 10px; border: 1px solid var(--pri); background: var(--pri); color: var(--onpri); font-weight: 600; cursor: pointer; transition: opacity .15s }
+.btn:hover { opacity: .88 }
+.btn:disabled { opacity: .5; cursor: not-allowed }
+.btn.ghost { background: transparent; color: var(--pri) }
+.btn.red { background: var(--bad); border-color: var(--bad); color: #fff }
+:root[data-theme="dark"] .btn.red { color: #0b1220 }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .btn.red { color: #0b1220 } }
+.btn.sm { min-height: 36px; padding: 0 12px; font-size: 13px }
+td .btn { white-space: nowrap }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center }
+.end { justify-content: flex-end }
+.between { justify-content: space-between }
+
+/* Tables and badges */
+.tw { overflow-x: auto }
+table { width: 100%; border-collapse: collapse; font-size: 14px }
+th { text-align: left; font-size: 12px; color: var(--mut); font-weight: 500; padding: 8px 10px; border-bottom: 1px solid var(--bd); white-space: nowrap }
+td { padding: 10px; border-bottom: 1px solid var(--bd); vertical-align: middle }
+tr:last-child td { border: 0 }
+td.empty { color: var(--mut) }
+.badge { display: inline-block; padding: 2px 10px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap }
+.ok { background: var(--okb); color: var(--ok) }
+.warn { background: var(--warnb); color: var(--warn) }
+.bad { background: var(--badb); color: var(--bad) }
+.inf { background: var(--infb); color: var(--inf) }
+.mut { background: var(--mutb); color: var(--mut) }
+
+/* Forms */
+label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 12px }
+input, select, textarea { display: block; width: 100%; min-height: 44px; margin-top: 4px; padding: 8px 12px; border: 1px solid var(--bd); border-radius: 10px; background: var(--card) }
+input:disabled, select:disabled, textarea:disabled, input[readonly] { background: var(--mutb); color: var(--mut) }
+textarea { min-height: 90px }
+.help { display: block; font-size: 12px; color: var(--mut); font-weight: 400; margin-top: 4px }
+label.chk { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: 14px }
+label.chk input { width: 20px; height: 20px; min-height: 0; margin: 1px 0 0; padding: 0; flex-shrink: 0; accent-color: var(--pri) }
+select.inl { width: auto; margin: 0; min-height: 36px; padding: 4px 8px }
+.srch { margin: 0; min-width: min(280px, 100%) }
+.srch input { margin: 0 }
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0 12px; align-items: end; margin-bottom: 4px }
+.filters .btn { margin-bottom: 12px }
+.filebox { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; padding: 12px; border: 1px dashed var(--bd); border-radius: 12px; background: var(--bg) }
+
+/* Modal */
+.ov { position: fixed; inset: 0; background: rgba(2, 6, 23, .55); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50 }
+.modal { background: var(--card); border-radius: 16px; padding: 20px; width: 100%; max-width: 440px; max-height: 90vh; overflow: auto; box-shadow: var(--shadow) }
+.modal:focus { outline: none }
+.modal h2 { margin: 0 0 14px }
+.tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap }
+.tabs button { min-height: 40px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--bd); background: var(--card); cursor: pointer }
+.tabs button[aria-pressed=true] { background: var(--pri); color: var(--onpri); border-color: var(--pri) }
+
+/* Toast */
+.toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); max-width: min(520px, calc(100vw - 32px)); background: var(--fg); color: var(--bg); padding: 10px 18px; border-radius: 10px; z-index: 60; box-shadow: var(--shadow) }
+.toast.tn { display: flex; gap: 10px; align-items: center }
+.toast.tn svg { flex-shrink: 0 }
+
+/* Tick-box group (form field t: checks) */
+fieldset.checks { border: 0; padding: 0; margin: 0 0 14px; min-width: 0 }
+.checks legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 500 }
+.checks-g { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px 14px }
+.checks-g label.chk { margin: 0 }

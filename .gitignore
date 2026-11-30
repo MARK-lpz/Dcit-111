@@ -1,0 +1,17 @@
+/vendor/
+/.env
+/writable/cache/*
+/writable/logs/*
+/writable/session/*
+/writable/uploads/*
+/writable/tuluyan.sqlite*
+
+# Debug toolbar history (local only)
+/writable/debugbar/*
+
+# Keep the empty writable folders (the app needs them) with a placeholder file
+!/writable/cache/index.html
+!/writable/logs/index.html
+!/writable/session/index.html
+!/writable/uploads/index.html
+!/writable/debugbar/index.html

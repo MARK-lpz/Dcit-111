@@ -1,0 +1,6 @@
+{
+  "name": "tuluyan-inn/hotel-management",
+  "description": "Tuluyan Inn hotel management system built with CodeIgniter 4",
+  "type": "project",
+  "require": { "php": "^8.1", "codeigniter4/framework": "^4.5" }
+}

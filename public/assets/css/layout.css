@@ -1,0 +1,107 @@
+/* Staff shell: layout and sidebar, top bar, notification dropdown, page frame. */
+/* Layout */
+.app { display: flex; min-height: calc(100vh / var(--z, 1)) }
+.main { flex: 1; min-width: 0 }
+.side { width: 236px; background: var(--card); border-right: 1px solid var(--bd); padding: 14px 10px; position: sticky; top: 0; height: calc(100vh / var(--z, 1)); overflow: auto; flex-shrink: 0; display: flex; flex-direction: column; gap: 2px }
+.logo { font-weight: 700; letter-spacing: .14em; font-size: 19px; padding: 6px 10px 14px }
+.logo b { color: var(--pri) }
+.logo small { display: block; letter-spacing: .08em; font-size: 9px; color: var(--mut); font-weight: 500 }
+.nav { display: flex; gap: 10px; align-items: center; width: 100%; min-height: 44px; padding: 0 12px; border: 0; background: none; border-radius: 10px; cursor: pointer; color: var(--mut); font-weight: 500; text-align: left; transition: background .15s, color .15s }
+.nav:hover { background: var(--pri2); color: var(--fg) }
+.nav[aria-current=page] { background: var(--pri2); color: var(--pri); font-weight: 600 }
+.nav svg { flex-shrink: 0 }
+.nl-t { flex: 1; min-width: 0 }
+.cnt { min-width: 22px; height: 22px; padding: 0 7px; border-radius: 11px; background: var(--pri); color: var(--onpri); font-size: 12px; font-weight: 700; display: inline-grid; place-items: center; line-height: 1 }
+.av { width: 34px; height: 34px; border-radius: 50%; background: var(--pri); color: var(--onpri); display: grid; place-items: center; font-weight: 700; font-size: 15px; flex-shrink: 0 }
+
+/* Top bar (all sizes): menu + logo on mobile, date on desktop, theme toggle and bell on the right */
+.top { display: flex; align-items: center; gap: 10px; padding: 8px clamp(14px, 3vw, 32px); min-height: 60px; background: var(--card); border-bottom: 1px solid var(--bd); position: sticky; top: 0; z-index: 20 }
+.top .tr { margin-left: auto; flex-wrap: nowrap }
+/* Page name on the left of the top bar: icon tile, "ADMIN PANEL" / "EMPLOYEE PANEL", page name */
+.tt { display: flex; align-items: center; gap: 12px; min-width: 0 }
+.tt-i { display: grid; place-items: center; width: 42px; height: 42px; flex-shrink: 0; border-radius: 12px; background: var(--pri2); color: var(--pri) }
+.tt-x { display: flex; flex-direction: column; min-width: 0; line-height: 1.2 }
+.tt-x small { font-size: 10.5px; font-weight: 600; letter-spacing: .2em; text-transform: uppercase; color: var(--mut) }
+.tt-x strong { font-size: 19px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.top .mob { display: none }
+.ibtn { position: relative; width: 44px; height: 44px; display: grid; place-items: center; flex-shrink: 0; border: 1px solid var(--bd); border-radius: 12px; background: var(--card); color: var(--fg); cursor: pointer; transition: background .15s, border-color .15s }
+.ibtn:hover, .ibtn[aria-expanded=true] { background: var(--pri2); border-color: var(--pri2) }
+.ibtn .dot { position: absolute; top: -5px; right: -5px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--dot); color: #fff; font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; border: 2px solid var(--card) }
+
+/* Sidebar footer note */
+.side-foot { margin: auto 0 0; padding: 12px 10px 4px; border-top: 1px solid var(--bd); color: var(--mut); font-size: 12px }
+
+/* "⋮" account menu (Profile, Settings, Logout) */
+.umw { position: relative; display: flex; align-items: center; gap: 8px }
+.uav { width: 40px; height: 40px; font-size: 14px; letter-spacing: .02em }
+.um { position: absolute; right: 0; top: calc(100% + 10px); width: 250px; padding: 6px; background: var(--card); color: var(--fg); border: 1px solid var(--bd); border-radius: 14px; box-shadow: var(--shadow); z-index: 46; animation: pop .14s ease-out }
+.umh { display: flex; gap: 10px; align-items: center; padding: 8px 10px 10px; margin-bottom: 4px; border-bottom: 1px solid var(--bd); font-size: 12px; color: var(--mut); line-height: 1.35 }
+.umh strong { display: block; color: var(--fg); font-size: 14px }
+.umi { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--fg); font: inherit; font-weight: 500; text-align: left; cursor: pointer }
+.umi:hover, .umi[aria-current=page] { background: var(--pri2) }
+.umi[aria-current=page] { color: var(--pri) }
+.umi.out { color: var(--bad) }
+.umi.out:hover { background: var(--badb, var(--pri2)) }
+.um hr { border: 0; border-top: 1px solid var(--bd); margin: 4px 6px }
+
+/* Notification dropdown */
+.bellw { position: relative }
+.np { position: absolute; right: 0; top: calc(100% + 10px); width: 380px; max-width: calc(100vw - 24px); background: var(--card); color: var(--fg); border: 1px solid var(--bd); border-radius: 14px; box-shadow: var(--shadow); z-index: 45; overflow: hidden; animation: pop .14s ease-out }
+@keyframes pop { from { opacity: 0; transform: translateY(-4px) } to { opacity: 1; transform: none } }
+.nph { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--bd) }
+.lnk { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--pri); font-size: 13px; font-weight: 600; cursor: pointer }
+.lnk:hover { background: var(--pri2) }
+.nl { list-style: none; margin: 0; padding: 4px; max-height: min(420px, 65vh); overflow: auto }
+.ni { display: flex; gap: 10px; align-items: flex-start; width: 100%; padding: 10px; border: 0; border-radius: 10px; background: none; text-align: left; cursor: pointer; color: var(--mut) }
+.ni:hover { background: var(--mutb) }
+.ni.unread { color: var(--fg) }
+.ni.unread .nm { font-weight: 600 }
+.nic { width: 32px; height: 32px; border-radius: 50%; background: var(--mutb); color: var(--mut); display: grid; place-items: center; flex-shrink: 0 }
+.ni.unread .nic { background: var(--pri2); color: var(--pri) }
+.nt { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; font-size: 14px; line-height: 1.35 }
+.nw { font-size: 12px; color: var(--mut) }
+.ud { width: 9px; height: 9px; border-radius: 50%; background: var(--pri); margin-top: 6px; flex-shrink: 0 }
+.ntabs { display: flex; gap: 18px; padding: 0 14px; border-bottom: 1px solid var(--bd) }
+.ntabs button { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--mut); font-size: 14px; font-weight: 600; cursor: pointer }
+.ntabs button:hover { color: var(--fg) }
+.ntabs button[aria-selected=true] { color: var(--fg); border-bottom-color: var(--pri) }
+.ntc { min-width: 18px; padding: 0 5px; border-radius: 99px; background: var(--pri2); color: var(--pri); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center }
+.npf { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 14px; border-top: 1px solid var(--bd); color: var(--mut); font-size: 13px }
+.npe { display: flex; align-items: center; gap: 8px; justify-content: center; margin: 0; padding: 28px 14px; color: var(--mut) }
+
+/* Page */
+.page { padding: 22px clamp(14px, 3vw, 32px) 48px }
+/* Page title: hidden on screen (kept for screen readers, shown on printouts); actions sit at the top right */
+.pt { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0 }
+.ph { display: flex; justify-content: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 14px }
+.card { background: var(--card); border: 1px solid var(--bd); border-radius: 14px; padding: 16px; margin-bottom: 16px }
+.card h2 { font-size: 16px; margin: 0 0 12px }
+.ch { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 12px }
+.ch h2 { margin: 0 }
+.grid { display: grid; gap: 14px }
+.stats { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 16px }
+.rooms { grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)) }
+.two { grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)) }
+.two > .card, .two > div > .card:last-child { margin-bottom: 0 }
+.two { margin-bottom: 16px }
+.stat .l { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--mut) }
+.stat .v { font-size: 28px; font-weight: 700 }
+.bar { height: 8px; background: var(--mutb); border-radius: 9px; overflow: hidden; margin-top: 6px }
+.bar i { display: block; height: 100%; background: var(--pri); border-radius: 9px }
+.hint { font-size: 12px; color: var(--mut); font-weight: 400 }
+.warn-t { color: var(--warn) }
+.bad-t { color: var(--bad) }
+.note { color: var(--mut); margin-top: 0 }
+.nowrap { white-space: nowrap }
+
+/* Settings → Appearance: compact view and text size (data attributes on <html>, set from the signed-in account) */
+html[data-density=compact] th, html[data-density=compact] td { padding-top: 6px; padding-bottom: 6px }
+html[data-density=compact] .card { padding: 12px; margin-bottom: 12px }
+html[data-density=compact] .grid { gap: 10px }
+html[data-density=compact] .page { padding-top: 14px; padding-bottom: 32px }
+html[data-density=compact] .nav { min-height: 38px }
+html[data-density=compact] .stat .v { font-size: 24px }
+html[data-text=large] { --z: 1.1 }
+html[data-text=xl] { --z: 1.2 }
+html[data-text] .app { zoom: var(--z) }
+@media (max-width: 600px) { .uav { display: none } }

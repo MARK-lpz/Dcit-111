@@ -1,0 +1,95 @@
+/* Responsive and media rules: narrow screens (860px / 600px), reduced motion, print. */
+@media (max-width: 860px) {
+  .side { position: fixed; left: 0; top: 0; z-index: 40; transform: translateX(-102%); transition: transform .22s }
+  .side.open { transform: none; box-shadow: 0 0 40px rgba(0, 0, 0, .35) }
+  .sh { position: fixed; inset: 0; background: rgba(2, 6, 23, .45); z-index: 30 }
+  .top .mob { display: grid }
+  .desk { display: none }
+  .top { padding: 8px 14px }
+}
+@media (max-width: 600px) {
+  .np { position: fixed; left: 12px; right: 12px; top: calc(68px + env(safe-area-inset-top, 0px)); width: auto; max-width: none }
+  .feed li { flex-direction: column; gap: 0 }
+  /* Phones: keep table cells readable (no one-word-per-line columns); wide tables scroll inside .tw. */
+  .tw td { min-width: 96px }
+  .tw td.empty { min-width: 0 }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
+
+/* Print: just the page content, in light colours. */
+/* Printing. The Print buttons set the paper size and orientation (lib/print.js); this @page is the fallback for
+   Ctrl+P. Every page gets "Page X of Y" at the bottom right. */
+@page {
+  size: A4 portrait;
+  margin: 16mm 14mm 18mm;
+  @bottom-right { content: "Page " counter(page) " of " counter(pages); font: 8pt system-ui, sans-serif; color: #555 }
+}
+@media print {
+  :root:is([data-theme], :not([data-theme])) {
+    --bg: #fff; --card: #fff; --fg: #000; --mut: #444; --bd: #bbb; --pri: #1d4ed8; --onpri: #fff; --pri2: #e8effe;
+    --ok: #047857; --okb: #d1fae5; --warn: #92400e; --warnb: #fef3c7; --bad: #b91c1c; --badb: #fee2e2;
+    --inf: #0369a1; --infb: #e0f2fe; --mutb: #eee; --shadow: none;
+    color-scheme: light;
+  }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact }
+  html, body { background: #fff }
+  body { font-size: 10.5pt; line-height: 1.4; color: #000 }
+  .app, html[data-text] .app { display: block; zoom: 1; min-height: 0 }
+  .main { display: block }
+  .side, .top, .sh, .toast, .noprint, .ph, button, .btn, .tabs, select, input[type=file] { display: none !important }
+  .print-only { display: block }
+  .pt { display: none }
+  .page, html[data-density] .page { padding: 0; margin: 0; max-width: none }
+
+  /* Letterhead: hotel, contacts, who printed it and when, then the document title */
+  .lh { margin: 0 0 12pt; padding-bottom: 8pt; border-bottom: 2pt solid #1d4ed8 }
+  .lh-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12pt }
+  .lh-name { display: block; font-size: 16pt; letter-spacing: .02em; color: #1d4ed8 }
+  .lh-sub { font-size: 9pt; color: #444 }
+  .lh-meta { font-size: 8.5pt; color: #444; text-align: right; line-height: 1.35 }
+  .lh-title { margin: 10pt 0 0; font-size: 15pt }
+
+  /* Summary numbers: one compact row instead of big boxes */
+  .grid.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6pt; margin: 0 0 10pt }
+  .stat, html[data-density] .stat { padding: 6pt 8pt !important; border-radius: 3pt; margin: 0 }
+  .stat .l { font-size: 7.5pt }
+  .stat .v, html[data-density] .stat .v { font-size: 14pt }
+  .stat .hint { font-size: 7.5pt }
+
+  /* Sections. Short cards stay in one piece; a card holding a table may continue on the next page
+     (this is what left page 1 almost empty before). */
+  .card, html[data-density] .card { border: 1px solid #bbb; border-radius: 3pt; box-shadow: none; padding: 8pt 10pt; margin: 0 0 10pt }
+  .card:not(:has(table)) { break-inside: avoid }
+  .card:has(table) { border: 0; padding: 0 }
+  .ch { margin-bottom: 6pt }
+  h2, h3 { break-after: avoid }
+  .tw { overflow: visible }
+  table { width: 100%; border-collapse: collapse; font-size: 9pt }
+  thead { display: table-header-group }
+  th { background: #eef2fb !important; color: #000; text-align: left; border-bottom: 1.5pt solid #1d4ed8 }
+  th, td { padding: 4pt 6pt !important }
+  td { border-bottom: .5pt solid #ccc }
+  tbody tr:nth-child(even) td { background: #f7f8fb }
+  tr { break-inside: avoid }
+  a { color: inherit; text-decoration: none }
+  .badge { border: 1px solid currentColor; background: none !important; padding: 0 4pt }
+
+  /* Signature lines at the end of the document */
+  .sign { display: grid; grid-template-columns: 1.3fr 1.3fr 1fr; gap: 24pt; margin-top: 28pt; break-inside: avoid }
+  .sign div { display: grid; gap: 3pt }
+  .sign-line { display: block; min-height: 16pt; border-bottom: 1px solid #000; font-weight: 600; padding: 0 2pt }
+  .sign small { font-size: 8pt; color: #444 }
+
+  /* Small paper */
+  html[data-paper=half] body { font-size: 9pt }
+  html[data-paper=half] .grid.stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  html[data-paper=half] .sign { grid-template-columns: 1fr 1fr; gap: 14pt }
+
+  /* With a dialog open (e.g. a receipt) print only the dialog. */
+  .app:has(.ov) .lh, .app:has(.ov) .sign { display: none !important }
+  .app:has(.ov) .page > :not(.ov):not(:has(.ov)) { display: none !important }
+  .app:has(.ov) .page * { visibility: hidden }
+  .app:has(.ov) .ov, .app:has(.ov) .ov * { visibility: visible }
+  .ov { position: absolute; inset: 0 auto auto 0; width: 100%; background: none; padding: 0; display: block }
+  .modal { max-width: none; max-height: none; overflow: visible; box-shadow: none; padding: 0; border: 0 }
+}
