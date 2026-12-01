@@ -9,7 +9,10 @@ $b = esc($base);
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<link rel="icon" href="data:,">
+<!-- Browser-tab icon: "TI" for Tuluyan Inn (SVG, with PNG for browsers and phones that need it). -->
+<link rel="icon" type="image/svg+xml" href="<?= $b ?>/assets/img/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="<?= $b ?>/assets/img/favicon-32.png">
+<link rel="apple-touch-icon" href="<?= $b ?>/assets/img/apple-touch-icon.png">
 <title>Tuluyan Inn – Staff Portal</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fira+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">

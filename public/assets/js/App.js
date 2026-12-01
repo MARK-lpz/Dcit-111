@@ -73,6 +73,9 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [note, setNote] = useState('');
   const [sel, setSel] = useState('');
+  // Thin loading bar at the top of the window (like YouTube's) while the logo click reloads the data: '' | 'run' | 'done'.
+  const [bar, setBar] = useState('');
+  const barTimer = useRef(null);
   // 'shown' → 'leaving' (fading) → null. Only when the page opens with a saved sign-in, never on the sign-in page.
   const [splash, setSplash] = useState(() => (getToken() ? 'shown' : null));
   const splashFrom = useRef(Date.now());
@@ -324,11 +327,26 @@ export default function App() {
   // Top bar: the current page's name and icon (Profile and Settings come from the ⋮ menu, not the sidebar).
   const here = ((NAV[role] || []).find(n => n[0] === cur) || [cur, ...(EXTRA[cur] || ['', 'home'])]).slice(1);
 
+  // Like YouTube's logo: go to the Dashboard, scroll to the top and load fresh data in place (no full page reload),
+  // with the thin bar running across the top until the data is in.
+  const home = async () => {
+    clearTimeout(barTimer.current);
+    setBar('run');
+    go('dashboard');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const started = Date.now();
+    await refresh();
+    await new Promise(r => setTimeout(r, Math.max(0, 450 - (Date.now() - started))));
+    setBar('done');
+    barTimer.current = setTimeout(() => setBar(''), 450);
+  };
+
   return html`<div className="app">
+    ${bar && html`<div className=${'topbar ' + bar} role="progressbar" aria-label="Loading"></div>`}
     ${open && html`<div className="sh" onClick=${() => setOpen(false)}/>`}
     <aside className=${'side' + (open ? ' open' : '')} aria-label="Main navigation">
-      <button type="button" className="logo logo-btn" title="Reload and go to the Dashboard" aria-label="Tuluyan Inn: reload and go to the Dashboard"
-        onClick=${() => location.reload()}>TULUYAN <b>INN</b><small>HOSTEL MANAGEMENT SYSTEM</small></button>
+      <button type="button" className="logo logo-btn" title="Tuluyan Inn Home" aria-label="Tuluyan Inn: go to the Dashboard and refresh"
+        onClick=${home}>TULUYAN <b>INN</b><small>HOSTEL MANAGEMENT SYSTEM</small></button>
       <nav>${nav.map(n => html`<button key=${n[0]} className="nav" aria-current=${cur === n[0] ? 'page' : undefined} onClick=${() => go(n[0])}>
         <${Ic} n=${n[2]}/>
         <span className="nl-t">${n[1]}</span>

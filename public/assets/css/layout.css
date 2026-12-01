@@ -6,10 +6,17 @@
 .logo { font-weight: 700; letter-spacing: .14em; font-size: 19px; padding: 6px 10px 14px }
 .logo b { color: var(--pri) }
 .logo small { display: block; letter-spacing: .08em; font-size: 9px; color: var(--mut); font-weight: 500 }
-/* The sidebar logo is a button (like YouTube's): clicking it reloads the system and opens the Dashboard. */
-.logo-btn { display: block; width: 100%; margin: 0; border: 0; border-radius: 10px; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer; transition: background .15s }
-.logo-btn:hover { background: var(--pri2) }
+/* The sidebar logo is a button, like YouTube's: it opens the Dashboard and refreshes the data in place
+   while a thin bar runs across the top of the window (.topbar). No background on hover, like YouTube. */
+.logo-btn { display: block; width: 100%; margin: 0; border: 0; border-radius: 10px; background: none; color: inherit; font-family: inherit; text-align: left; cursor: pointer }
+.logo-btn:active { transform: scale(.98) }
 .logo-btn:focus-visible { outline-offset: -2px }
+.topbar { position: fixed; top: 0; left: 0; z-index: 4000; height: 3px; width: 0; background: var(--pri); box-shadow: 0 0 8px var(--pri); pointer-events: none }
+.topbar.run { animation: topbar-run 2s cubic-bezier(.1, .7, .3, 1) forwards }
+.topbar.done { animation: topbar-done .45s ease forwards }
+@keyframes topbar-run { from { width: 0 } to { width: 85% } }
+@keyframes topbar-done { 0% { width: 85%; opacity: 1 } 45% { width: 100%; opacity: 1 } 100% { width: 100%; opacity: 0 } }
+@media (prefers-reduced-motion: reduce) { .topbar.run { animation: none; width: 85% } }
 .nav { display: flex; gap: 10px; align-items: center; width: 100%; min-height: 44px; padding: 0 12px; border: 0; background: none; border-radius: 10px; cursor: pointer; color: var(--mut); font-weight: 500; text-align: left; transition: background .15s, color .15s }
 .nav:hover { background: var(--pri2); color: var(--fg) }
 .nav[aria-current=page] { background: var(--pri2); color: var(--pri); font-weight: 600 }
