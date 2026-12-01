@@ -49,27 +49,29 @@ export default function Rooms(c) {
     return { b, st: a ? (a.status === 'Checked In' ? 'in' : 'res') : 'free', who: a ? a.tenant : '' };
   });
 
+  // Wide form: room and prices on the left, what guests see on the right, amenities and rules across the bottom.
   const fields = r => [
-    { k: 'name', l: 'Room name' },
+    { k: 'name', l: 'Room name', side: 'L' },
     {
-      k: 'code', l: 'Unit code (optional)', opt: 1, ph: r ? roomCode({ name: r.name }) : 'e.g. DMR',
+      k: 'code', l: 'Unit code (optional)', opt: 1, ph: r ? roomCode({ name: r.name }) : 'e.g. DMR', side: 'L',
       help: 'Units are named with this code: DMR → DMR-001, DMR-002 … Leave it empty to use the room name’s initials. 1–6 letters or numbers.',
     },
     {
-      k: 'beds', l: 'Units (beds)', t: 'number', min: Math.max(1, r ? used(r) : 1),
-      help: r && used(r) > 0 ? used(r) + ' unit(s) are in active stays, so you cannot go lower than that.' : undefined,
+      k: 'beds', l: 'Units (beds)', t: 'number', min: Math.max(1, r ? used(r) : 1), side: 'L', row: 'price',
+      help: r && used(r) > 0 ? 'At least ' + used(r) + ': that many are in active stays.' : undefined,
     },
-    { k: 'rate', l: 'Nightly rate', t: 'number', min: 0, step: '0.01' },
+    { k: 'rate', l: 'Nightly rate', t: 'number', min: 0, step: '0.01', side: 'L', row: 'price' },
     {
-      k: 'mrate', l: 'Monthly rate (per 30 nights)', t: 'number', min: 0, step: '0.01', opt: 1,
+      k: 'mrate', l: 'Monthly rate (per 30 nights)', t: 'number', min: 0, step: '0.01', opt: 1, side: 'L',
       help: 'Optional. Stays of 30 nights or more are billed at this rate per 30 nights; the leftover nights never cost more than one more month. Leave 0 if not offered.',
     },
-    { k: 'desc', l: 'Description', t: 'textarea', opt: 1, help: 'Shown on the room card and in its photo gallery on the guest page.' },
-    { k: 'bedtype', l: 'Bed type', t: 'select', opt: 1, ph: 'Not set', o: BEDTYPES.map(b => [b, b]) },
-    { k: 'size', l: 'Room size (m²)', t: 'number', min: 0, step: '0.1', opt: 1, help: 'Optional. Shown to guests with the bed type and bathroom.' },
-    { k: 'amen', l: 'Amenities', t: 'checks', o: AMEN.map(([k, l]) => [k, l]) },
-    { k: 'rules', l: 'House rules', t: 'textarea', opt: 1, ph: 'e.g. No smoking · Quiet hours 10 PM – 6 AM', help: 'One rule per line. Shown in the room gallery.' },
+    { k: 'desc', l: 'Description', t: 'textarea', opt: 1, rows: 5, side: 'R', help: 'Shown on the room card and in its photo gallery on the guest page.' },
+    { k: 'bedtype', l: 'Bed type', t: 'select', opt: 1, ph: 'Not set', o: BEDTYPES.map(b => [b, b]), side: 'R', row: 'bed' },
+    { k: 'size', l: 'Room size (m²)', t: 'number', min: 0, step: '0.1', opt: 1, side: 'R', row: 'bed' },
+    { k: 'amen', l: 'Amenities', t: 'checks', o: AMEN.map(([k, l]) => [k, l]), side: 'B' },
+    { k: 'rules', l: 'House rules', t: 'textarea', opt: 1, rows: 4, side: 'R', ph: 'e.g. No smoking · Quiet hours 10 PM – 6 AM', help: 'One rule per line. Shown in the room gallery.' },
   ];
+  const COLS = ['Room and prices', 'Guest page'];
 
   const save = async (v, r) => {
     const body = {
@@ -114,9 +116,11 @@ export default function Rooms(c) {
       danger: status === 'Maintenance',
     }, () => act(c, 'PUT', '/rooms/' + r.id, { status }, r.name + ' is now ' + status + ' · ' + (adm ? 'employees' : 'the admin') + ' notified'));
   };
-  const addRoom = () => sm({ title: 'Add room', fields: fields(), init: { beds: 4, rate: 650, mrate: 0, amen: [] }, cta: 'Add room', onSave: v => save(v) });
+  const addRoom = () => sm({ title: 'Add room', wide: true, cols: COLS, fields: fields(), init: { beds: 4, rate: 650, mrate: 0, amen: [] }, cta: 'Add room', onSave: v => save(v) });
   const editRoom = r => sm({
     title: 'Edit ' + r.name,
+    wide: true,
+    cols: COLS,
     fields: fields(r),
     init: { name: r.name, code: r.code || '', beds: r.beds, rate: r.rate, mrate: r.mrate || 0, desc: r.desc || '', amen: r.amen || [], rules: r.rules || '', bedtype: r.bedtype || '', size: +r.size > 0 ? r.size : '' },
     onSave: v => save(v, r),

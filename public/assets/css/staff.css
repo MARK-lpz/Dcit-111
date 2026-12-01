@@ -491,7 +491,7 @@ input.scal-date { width: auto; min-height: 32px; margin: 0; padding: 2px 8px; fo
 .ib-top strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .ib-item.unread .ib-top strong { font-weight: 800 }
 .ib-age { flex-shrink: 0; font-size: 12px; color: var(--mut) }
-.ib-age.late { color: var(--warn); font-weight: 700 }
+.ib-age.late { color: var(--bad); font-weight: 700 }
 .ib-snip { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--mut) }
 .ib-snip .inq-topic { margin: 0 6px 0 0; padding: 0 7px; font-size: 11px }
 .ib-tags { display: flex; flex-wrap: wrap; gap: 4px }
@@ -930,3 +930,33 @@ html[data-density] .card.an-card { margin: 0 }
 .db-plot.pick .db-col { margin: 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; border-radius: 6px }
 .db-plot.pick .db-col:hover { background: var(--pri2) }
 .db-empty { pointer-events: none }
+
+/* ---- Limits & alerts (Settings tab, Overdue tags, almost-full notice) ---- */
+.mt-late { padding: 0 7px; border-radius: 99px; background: var(--badb); color: var(--bad); font-size: 11px; font-weight: 700 }
+.full-warn { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 14px; padding: 12px 16px; background: var(--warnb); color: var(--warn); border-color: transparent }
+.full-warn svg { flex-shrink: 0; margin-top: 1px }
+.full-warn .hint { display: block; color: inherit; opacity: .85 }
+.lim { display: grid; gap: 22px }
+.lim-group { margin: 0; padding: 0; border: 0; min-width: 0 }
+.lim-group legend { padding: 0; margin: 0 0 4px; font-size: 17px; font-weight: 700 }
+.lim-note { margin: 0 0 6px }
+.lim-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 20px; align-items: center; padding: 12px 0; border-top: 1px solid var(--bd) }
+.lim-l { display: grid; gap: 2px; margin: 0; font-weight: 400 }
+.lim-in { display: flex; align-items: center; gap: 8px }
+.lim-in input { width: 92px; margin: 0; text-align: right; font-variant-numeric: tabular-nums }
+.lim-in .hint { width: 62px }
+.lim-err { grid-column: 1 / -1; margin: 0; color: var(--bad); font-size: 13px; font-weight: 600 }
+.lim-acts { gap: 10px }
+@media (max-width: 560px) { .lim-row { grid-template-columns: 1fr } }
+.bl-late { display: block; margin-top: 4px }
+.dtile.is-bad .v { color: var(--bad) }
+.dtile .hint.bad-t { color: var(--bad); font-weight: 600 }
+/* Dashboard › Overdue tile pop-up: the overdue items grouped by type, each with Open. */
+.od { display: grid; gap: 14px; margin-bottom: 8px }
+.od-g h3 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--mut) }
+.od-g h3 span { padding: 0 6px; border-radius: 99px; background: var(--badb); color: var(--bad); font-size: 11px; letter-spacing: 0 }
+.od-row { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--bd) }
+.od-t { display: grid; flex: 1; min-width: 0 }
+.od-t b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.od-t .hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.od-lim { justify-self: start; font-size: 13px }

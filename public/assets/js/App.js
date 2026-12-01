@@ -3,7 +3,7 @@
 import { html, useState, useEffect, useRef } from './lib/react.js';
 import { setCur, today } from './lib/format.js';
 import { api, getToken, setToken, setAuthHandler } from './lib/api.js';
-import { Ic, Guard, Bell, UserMenu } from './components/index.js';
+import { Ic, Guard, Bell, UserMenu, Splash } from './components/index.js';
 import Login from './pages/auth/Login.js';
 import Account from './pages/shared/Account.js';
 import Settings from './pages/shared/Settings.js';
@@ -18,12 +18,19 @@ const NAV = Object.fromEntries(Object.entries(MENUS).map(([role, m]) => [role, m
 
 // Page id -> component for every menu item, plus Profile and Settings (both roles, opened from the ⋮ menu).
 const PG = { account: Account, settings: Settings };
+
+// Reload while signed in: the logo screen stays at least this long, then fades out (same timing as Break and Chill).
+const SPLASH_MS = 1100;
+const SPLASH_FADE_MS = 450;
 Object.values(MENUS).forEach(m => m.forEach(n => { PG[n.id] = n.page; }));
 
 // Collections that pages may still change through upd() (diffed and sent as POST/PUT/DELETE).
 const SYNCED = ['rooms', 'tenants', 'maint', 'ann', 'inq', 'settings'];
 
-const REFRESH_MS = 20000;
+// Real-time updates: every SYNC_MS the screen asks the server for its change number (a tiny reply) and downloads
+// the data only when it changed. A full download still happens every FULL_MS for time-based alerts (overdue, a new day).
+const SYNC_MS = 3000;
+const FULL_MS = 60000;
 const IDLE_MS = 20 * 60 * 1000;
 
 const homeOf = () => 'dashboard';
@@ -66,10 +73,16 @@ export default function App() {
   const [toast, setToast] = useState(null);
   const [note, setNote] = useState('');
   const [sel, setSel] = useState('');
+  // 'shown' → 'leaving' (fading) → null. Only when the page opens with a saved sign-in, never on the sign-in page.
+  const [splash, setSplash] = useState(() => (getToken() ? 'shown' : null));
+  const splashFrom = useRef(Date.now());
 
   const ref = useRef(null);        // latest data (also holds optimistic changes from upd)
   const syncing = useRef(0);       // number of upd() syncs in flight
   const loading = useRef(false);   // an auto-refresh request is in flight
+  const rev = useRef(null);        // the server's change number the shown data was read at
+  const fullAt = useRef(0);        // when the data was last downloaded
+  const asking = useRef(false);    // a /sync request is in flight
   const gen = useRef(0);           // bumps on every refresh/upd so stale responses are ignored
   const lastNote = useRef(null);   // newest notification id already seen
   const toastTimer = useRef(null);
@@ -114,6 +127,8 @@ export default function App() {
       lastNote.current = Math.max(lastNote.current || 0, newest);
 
       ref.current = d;
+      rev.current = d.rev ?? null;
+      fullAt.current = Date.now();
       setDb(d);
       // A /data response that started before a local profile change (e.g. the theme toggle) must not undo it.
       if (d.me && started > meAt.current) setMe(u => (u && JSON.stringify(u) !== JSON.stringify({ ...u, ...d.me }) ? { ...u, ...d.me } : u));
@@ -136,14 +151,24 @@ export default function App() {
 
   useEffect(() => { if (me) refresh(); }, [me && me.id]);
 
-  // Auto-refresh every 20 s while the tab is visible, and right away when it becomes visible again.
+  // Real-time: while the tab is visible, ask every 3 s whether anything changed and reload only then
+  // (and at least once a minute). A hidden tab does not ask; it catches up as soon as it is shown again.
   useEffect(() => {
     if (!me) return;
-    const tick = () => {
-      if (document.visibilityState !== 'visible' || syncing.current > 0 || loading.current) return;
-      refresh(true);
+    const tick = async () => {
+      if (document.visibilityState !== 'visible' || syncing.current > 0 || loading.current || asking.current) return;
+      if (Date.now() - fullAt.current >= FULL_MS) return refresh(true);
+      asking.current = true;
+      try {
+        const r = await api('GET', '/sync');
+        if (r && r.rev !== rev.current && syncing.current === 0 && !loading.current) refresh(true);
+      } catch {
+        // offline for a moment: try again on the next tick
+      } finally {
+        asking.current = false;
+      }
     };
-    const iv = setInterval(tick, REFRESH_MS);
+    const iv = setInterval(tick, SYNC_MS);
     const vis = () => { if (document.visibilityState === 'visible') tick(); };
     document.addEventListener('visibilitychange', vis);
     return () => { clearInterval(iv); document.removeEventListener('visibilitychange', vis); };
@@ -227,6 +252,15 @@ export default function App() {
     sync(k, prev, next);
   };
 
+  // Hold the logo for SPLASH_MS from page load (or until the data is in, if that takes longer), then fade it out.
+  const splashReady = ready && (!me || !!db);
+  useEffect(() => {
+    if (!splash || !splashReady) return;
+    const wait = splash === 'shown' ? Math.max(0, SPLASH_MS - (Date.now() - splashFrom.current)) : SPLASH_FADE_MS;
+    const t = setTimeout(() => setSplash(splash === 'shown' ? 'leaving' : null), wait);
+    return () => clearTimeout(t);
+  }, [splash, splashReady]);
+
   const onLogin = r => {
     // The staff portal does not use the hash; drop any leftover one (e.g. an old "#/staff" link).
     if (location.hash) { try { history.replaceState(null, '', location.pathname + location.search); } catch {} }
@@ -236,8 +270,10 @@ export default function App() {
     setPage(homeOf(r.user.role));
   };
 
-  if (!ready || (me && !db)) return html`<div className="login"><p role="status">Loading…</p></div>`;
-  if (!me) return html`<${Login} onLogin=${onLogin} note=${note}/>`;
+  const busy = !ready || (me && !db);
+  const sp = splash && html`<${Splash} leaving=${splash === 'leaving'}/>`;
+  if (busy) return sp || html`<div className="login"><p role="status">Loading…</p></div>`;
+  if (!me) return html`<${Login} onLogin=${onLogin} note=${note}/>${sp}`;
 
   const role = me.role;
   const nav = NAV[role] || [];
@@ -291,7 +327,8 @@ export default function App() {
   return html`<div className="app">
     ${open && html`<div className="sh" onClick=${() => setOpen(false)}/>`}
     <aside className=${'side' + (open ? ' open' : '')} aria-label="Main navigation">
-      <div className="logo">TULUYAN <b>INN</b><small>MANAGEMENT SYSTEM</small></div>
+      <button type="button" className="logo logo-btn" title="Reload and go to the Dashboard" aria-label="Tuluyan Inn: reload and go to the Dashboard"
+        onClick=${() => location.reload()}>TULUYAN <b>INN</b><small>HOSTEL MANAGEMENT SYSTEM</small></button>
       <nav>${nav.map(n => html`<button key=${n[0]} className="nav" aria-current=${cur === n[0] ? 'page' : undefined} onClick=${() => go(n[0])}>
         <${Ic} n=${n[2]}/>
         <span className="nl-t">${n[1]}</span>
@@ -331,5 +368,6 @@ export default function App() {
     ${toast && html`<div className=${'toast' + (toast.icon ? ' tn' : '')} role="status">
       ${toast.icon && html`<${Ic} n=${toast.icon} s=${18}/>`}<span>${toast.msg}</span>
     </div>`}
+    ${sp}
   </div>`;
 }

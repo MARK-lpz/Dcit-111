@@ -55,6 +55,28 @@ class ApiController extends Controller
     private array $longText = ['desc', 'body', 'msg', 'issue', 'rules', 'note', 'ans_note'];
 
     /** Shared facilities the inn can list on the guest home page. */
+    /**
+     * Thresholds the admin sets in Settings > Limits & alerts: key => [default, least, most, label].
+     * Booking limits are checked by the server; alert levels decide when something is flagged as overdue.
+     */
+    private const LIMITS = [
+        'ahead'       => [180, 1, 365, 'How far ahead'],              // website: latest move-in, days from today
+        'maxNights'   => [365, 1, 730, 'Longest stay'],               // nights in one stay, website and desk
+        'units'       => [4, 1, 26, 'Units per request'],             // units in one website request
+        'waiting'     => [2, 1, 10, 'Waiting requests per guest'],    // pending requests one guest (phone/email) may have
+        'resHours'    => [24, 1, 168, 'Request not decided'],         // hours a request may wait before it is overdue
+        'billDays'    => [3, 1, 60, 'Bill unpaid'],                   // days after the bill date
+        'maintDays'   => [2, 1, 30, 'Repair not fixed'],              // days after the report
+        'inqHours'    => [24, 1, 168, 'Inquiry unanswered'],          // hours after the inquiry
+        'almostFull'  => [2, 0, 50, 'Almost full warning'],           // free units tonight at or below this (0 = off)
+        'noShowHours' => [24, 1, 168, 'Mark no-show after'],          // hours after the check-in time on the check-in date (a late-arrival hold moves it later)
+        'lockTries'   => [5, 3, 10, 'Wrong passwords before lock'],
+        'lockMinutes' => [15, 1, 120, 'Lock time'],
+    ];
+
+    /** Tables whose changes the screens must see; a trigger on each counts every insert, update and delete (see ensureRev). */
+    private const REV_TABLES = ['docs', 'kv', 'users', 'notes', 'logs'];
+
     private const FACILITIES = ['kitchen', 'laundry', 'lounge', 'rooftop', 'wifi', 'cctv', 'desk24', 'parking', 'water', 'study'];
 
     /** Amenities a room can list (the guest page shows them with icons). */
@@ -63,7 +85,7 @@ class ApiController extends Controller
     private array $enum = [
         'rooms.status'   => ['Available', 'Occupied', 'Cleaning', 'Maintenance'],
         'rooms.bedtype'  => ['', 'Bunk beds', 'Single beds', 'Double bed', 'Queen bed'],
-        'allocs.status'  => ['Reserved', 'Checked In', 'Checked Out', 'Cancelled'],
+        'allocs.status'  => ['Reserved', 'Checked In', 'Checked Out', 'Cancelled', 'No-show'],
         'bills.status'   => ['Unpaid', 'Paid'],
         'bills.method'   => ['', 'Cash', 'GCash'],
         'maint.status'   => ['Open', 'In Progress', 'Resolved'],
@@ -91,12 +113,17 @@ class ApiController extends Controller
         try {
             date_default_timezone_set((string)(getenv('APP_TIMEZONE') ?: 'Asia/Manila'));
             $this->secret = (string)(getenv('JWT_SECRET') ?: 'tuluyan-change-this-secret-before-production');
-            $this->initialize();
 
             $method = strtoupper($this->request->getMethod());
             $path = trim((string)$this->request->getUri()->getPath(), '/');
             $path = preg_replace('#^index\.php/?#', '', $path);
             $path = preg_replace('#^api/?#', '', $path);
+            // The screens ask "did anything change?" every few seconds: answered before the full start-up, so it stays tiny and fast.
+            if ($method === 'GET' && $path === 'sync') {
+                return $this->sync();
+            }
+            $this->initialize();
+            $this->noShowSweep();
             $parts = $path === '' ? [] : array_map('rawurldecode', explode('/', $path));
             // Photos are returned as images, not JSON, and cached by the browser (a new upload gets a new id).
             if ($method === 'GET' && count($parts) === 3 && $parts[0] === 'public' && $parts[1] === 'media') {
@@ -113,7 +140,7 @@ class ApiController extends Controller
             }
 
             $result = $this->dispatch($method, $parts, $body);
-            return $this->response->setJSON($result)->setStatusCode(200)->noCache();
+            return $this->compressed($this->response->setJSON($result)->setStatusCode(200)->noCache());
         } catch (ApiFailure $e) {
             return $this->response->setJSON(['error' => $e->getMessage()])->setStatusCode($e->status)->noCache();
         } catch (Throwable $e) {
@@ -197,6 +224,7 @@ class ApiController extends Controller
         $this->db->query('CREATE INDEX IF NOT EXISTS hits_k_t ON hits(k,t)');
         // Photos for the guest showcase and the rooms (base64 text; served by GET /public/media/{id}).
         $this->db->query('CREATE TABLE IF NOT EXISTS media(id TEXT PRIMARY KEY,mime TEXT NOT NULL,b64 TEXT NOT NULL,t INTEGER NOT NULL)');
+        $this->ensureRev();
 
         $schema = (int)($this->one("SELECT v FROM kv WHERE k='schema'")['v'] ?? 0);
         // Usernames and the notes "act" flag came after schema v2, so their migrations are checked on their own.
@@ -560,12 +588,14 @@ class ApiController extends Controller
 
         if ($u && !$ok) {
             $fails = (int)$u['fails'] + 1;
-            $locked = $fails >= 5;
-            $this->db->query('UPDATE users SET fails=?,lock_until=? WHERE id=?', [$locked ? 0 : $fails, $locked ? time() + 900 : 0, $u['id']]);
+            $L = $this->limits();
+            $locked = $fails >= $L['lockTries'];
+            $this->db->query('UPDATE users SET fails=?,lock_until=? WHERE id=?', [$locked ? 0 : $fails, $locked ? time() + 60 * $L['lockMinutes'] : 0, $u['id']]);
             $this->log($u['name'], 'Failed sign-in (' . $fails . ')', $u['role']);
             if ($locked) {
-                $this->log($u['name'], 'Account locked for 15 minutes after 5 failed sign-ins', $u['role']);
-                $this->notify(['admin'], 'security', $u['name'] . "'s account was locked after 5 failed sign-ins", 'logs', [], ['admin']);
+                $mins = $L['lockMinutes'] . ' minute' . ($L['lockMinutes'] === 1 ? '' : 's');
+                $this->log($u['name'], 'Account locked for ' . $mins . ' after ' . $fails . ' failed sign-ins', $u['role']);
+                $this->notify(['admin'], 'security', $u['name'] . "'s account was locked after " . $fails . ' failed sign-ins', 'logs', [], ['admin']);
             }
         }
         $this->fail(401, $ok ? 'This account is disabled. Contact the administrator.' : 'Invalid username or password.');
@@ -661,6 +691,8 @@ class ApiController extends Controller
         // Only staff can be signed in (guests use the public endpoints).
         $u = $this->requireRole(self::STAFF);
         $isAdmin = $u['role'] === 'admin';
+        // The change number before reading: a change made while this runs makes the next /sync differ, so it is never missed.
+        $rev = $this->rev();
 
         $allocs = $this->list('allocs');
         $bills = $this->list('bills');
@@ -684,6 +716,9 @@ class ApiController extends Controller
 
         $d['settings'] = $this->kvGet('settings');
         $d['showcase'] = $this->showcase();
+        // Thresholds, and the ids that are past them right now (the pages tag these as overdue).
+        $d['limits'] = $this->limits($d['settings'] ?? []);
+        $d['late'] = $this->overdueSweep($d['limits'], $bills, $d['res'], $d['maint'], $d['inq']);
 
         $d['users'] = [];
         $d['logs'] = [];
@@ -707,7 +742,64 @@ class ApiController extends Controller
         ], $this->all('SELECT id,t,type,msg,page,read,act FROM notes WHERE uid=? ORDER BY id DESC LIMIT 50', [$u['id']]));
         $d['unread'] = $this->unreadCount($u['id']);
         $d['me'] = $this->publicUser($u);
+        $d['rev'] = $rev;
         return $d;
+    }
+
+    // ------------------------------------------------------------------
+    // Real-time updates
+    // ------------------------------------------------------------------
+
+    /**
+     * A change counter in the database: rev.n goes up by one on every insert, update or delete in the tables the
+     * screens show (SQLite triggers, so no code path can forget it). The screens compare it every few seconds and
+     * download the data only when it changed.
+     */
+    private function ensureRev(): void
+    {
+        $want = count(self::REV_TABLES) * 3;
+        $have = (int)($this->one("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'rev_%'")['n'] ?? 0);
+        if ($have === $want) return;
+        $this->db->query('CREATE TABLE IF NOT EXISTS rev(id INTEGER PRIMARY KEY CHECK(id = 1), n INTEGER NOT NULL)');
+        $this->db->query('INSERT OR IGNORE INTO rev(id,n) VALUES(1,0)');
+        foreach (self::REV_TABLES as $t) {
+            foreach (['INSERT' => 'i', 'UPDATE' => 'u', 'DELETE' => 'd'] as $event => $x) {
+                $this->db->simpleQuery("CREATE TRIGGER IF NOT EXISTS rev_{$t}_{$x} AFTER {$event} ON {$t} BEGIN UPDATE rev SET n = n + 1 WHERE id = 1; END");
+            }
+        }
+    }
+
+    private function rev(): int
+    {
+        return (int)($this->one('SELECT n FROM rev WHERE id=1')['n'] ?? 0);
+    }
+
+    /** GET /sync — the change number only (signed-in staff). No start-up work and nothing is written. */
+    private function sync()
+    {
+        $h = $this->request->getHeaderLine('Authorization');
+        if (!preg_match('/^Bearer\s+(.+)$/i', $h, $m) || !$this->verifyToken($m[1])) {
+            return $this->response->setJSON(['error' => 'Please sign in'])->setStatusCode(401)->noCache();
+        }
+        try {
+            $n = $this->rev();
+        } catch (Throwable $e) {
+            // A database from before this change: set it up once, then answer.
+            $this->initialize();
+            $n = $this->rev();
+        }
+        return $this->response->setJSON(['rev' => $n])->setStatusCode(200)->noCache();
+    }
+
+    /** Gzips a large JSON reply when the browser accepts it (the full data is mostly repeated text). */
+    private function compressed($res)
+    {
+        $body = (string)$res->getBody();
+        if (strlen($body) < 2048 || !function_exists('gzencode') || $res->hasHeader('Content-Encoding')
+            || stripos($this->request->getHeaderLine('Accept-Encoding'), 'gzip') === false || ini_get('zlib.output_compression')) {
+            return $res;
+        }
+        return $res->setBody(gzencode($body, 6))->setHeader('Content-Encoding', 'gzip')->setHeader('Vary', 'Accept-Encoding');
     }
 
     // ------------------------------------------------------------------
@@ -723,8 +815,8 @@ class ApiController extends Controller
         if (count($p) > 3 || $id === '') $this->fail(404, 'Not found');
 
         if ($action !== null) {
-            if ($m === 'POST' && $c === 'allocs' && in_array($action, ['checkin', 'checkout', 'cancel'], true)) {
-                return $this->allocAction($id, $action);
+            if ($m === 'POST' && $c === 'allocs' && in_array($action, ['checkin', 'checkout', 'cancel', 'noshow', 'late', 'arrived'], true)) {
+                return $this->allocAction($id, $action, $b);
             }
             if ($m === 'POST' && $c === 'bills' && $action === 'pay') {
                 return $this->payBill($id, $b);
@@ -822,9 +914,13 @@ class ApiController extends Controller
         $v['code'] = strtoupper(trim((string)($v['code'] ?? '')));
         $this->checkRoom($v, $id);
         if ((int)$v['beds'] < (int)$old['beds']) {
-            $inUse = count($this->activeStays($id));
-            if ((int)$v['beds'] < $inUse) {
-                $this->fail(400, 'Room capacity cannot be lower than its active stays (' . $inUse . ')');
+            // Highest unit that still has a reserved or checked-in stay (e.g. C → at least 3 units).
+            $need = 0;
+            foreach ($this->activeStays($id) as $a) {
+                foreach (explode(',', (string)$a['bed']) as $l) $need = max($need, ord(strtoupper(trim($l))) - 64);
+            }
+            if ((int)$v['beds'] < $need) {
+                $this->fail(400, 'This room needs at least ' . $need . ' units: ' . $this->unitCode($v, chr(64 + $need)) . ' has a reserved or checked-in stay');
             }
         }
         $this->set('rooms', $id, $v);
@@ -1031,9 +1127,18 @@ class ApiController extends Controller
         $out = (string)($b['out'] ?? '');
         if (!$this->validDate($in) || !$this->validDate($out)) $this->fail(400, 'Enter valid check-in and check-out dates');
         if ($out <= $in) $this->fail(400, 'Check-out must be after check-in');
+        $this->checkStayLength($in, $out);
         $bed = isset($b['bed']) && $b['bed'] !== '' && $b['bed'] !== null ? strtoupper((string)$b['bed']) : null;
+        $sameGuest = ($b['sameGuest'] ?? false) === true;
 
-        $alloc = $this->tx(fn() => $this->allocate($tenant, $room, $in, $out, $bed));
+        $alloc = $this->tx(function () use ($tenant, $room, $in, $out, $bed, $sameGuest) {
+            // One guest, one unit per night, unless the admin confirms a second unit for them (e.g. family).
+            $clash = $this->guestClash($tenant['id'], $in, $out);
+            if ($clash && !$sameGuest) {
+                $this->fail(409, $tenant['name'] . ' already has ' . $this->stayWhere($clash) . '. Confirm to give them another unit on the same nights.');
+            }
+            return $this->allocate($tenant, $room, $in, $out, $bed);
+        });
 
         $where = $this->unitLabel($room['id'], (string)$alloc['bed']);
         $this->log($u['name'], 'Allocated ' . $tenant['name'] . ' to ' . $where . ' (' . $in . ' → ' . $out . ')');
@@ -1048,12 +1153,13 @@ class ApiController extends Controller
     private function allocate(array $tenant, array $room, string $in, string $out, ?string $bed): array
     {
         if ($room['status'] === 'Maintenance') $this->fail(409, 'That room is under maintenance');
-        $free = $this->freeBeds($room);
-        if (!$free) $this->fail(409, 'No free unit in that room');
+        // Only units free on every night of the stay: never two guests in one unit on the same night.
+        $free = $this->freeUnits($room, $in, $out);
+        if (!$free) $this->fail(409, 'No unit in ' . $room['name'] . ' is free on all nights from ' . $in . ' to ' . $out);
         if ($bed === null) {
             $bed = $free[0];
         } elseif (!in_array($bed, $free, true)) {
-            $this->fail(409, 'That unit is not free');
+            $this->fail(409, $this->unitCode($room, $bed) . ' is already booked on some of those nights. Choose another unit or other dates.');
         }
 
         $alloc = [
@@ -1073,7 +1179,7 @@ class ApiController extends Controller
         return array_merge($alloc, ['id' => $id]);
     }
 
-    private function allocAction(string $id, string $action): array
+    private function allocAction(string $id, string $action, array $b = []): array
     {
         $u = $this->requireRole($action === 'cancel' ? ['admin'] : self::STAFF);
         $a = $this->mustGet('allocs', $id);
@@ -1084,7 +1190,18 @@ class ApiController extends Controller
         if ($action === 'checkin') {
             if ($a['status'] !== 'Reserved') $this->fail(409, 'Only reserved stays can be checked in');
             if ($room && $room['status'] === 'Maintenance') $this->fail(409, 'That room is under maintenance');
-            $this->tx(function () use ($a, $room, $u) {
+            $this->tx(function () use ($a, $room, $u, $id) {
+                // The unit must be empty from today to the planned check-out (an overstaying guest, or an earlier
+                // guest when this one arrives early, would end up in the same unit).
+                $from = min($this->day(0), (string)$a['in']);
+                $to = max((string)$a['out'], $this->day(1));
+                foreach ($this->list('allocs') as $o) {
+                    if ($o['id'] === $id || $o['room'] !== $a['room'] || (string)$o['bed'] !== (string)$a['bed']) continue;
+                    if ($o['status'] === 'Checked In' || $this->holdsNights($o, $from, $to)) {
+                        $this->fail(409, $this->unitLabel((string)$a['room'], (string)$a['bed']) . ' is still taken by ' . $o['tenant']
+                            . ($o['status'] === 'Checked In' ? ' (checked in, due out ' . $o['out'] . '). Check them out first.' : ' (' . $o['in'] . ' → ' . $o['out'] . ').'));
+                    }
+                }
                 $a['status'] = 'Checked In';
                 $a['cin_at'] = $this->stamp();
                 $a['cin_by'] = $u['name'];
@@ -1124,6 +1241,82 @@ class ApiController extends Controller
             return ['ok' => true, 'due' => $due];
         }
 
+        // arriving late: the guest let the desk know; the reservation stays valid (no automatic no-show) until that time.
+        if ($action === 'late') {
+            if ($a['status'] !== 'Reserved') $this->fail(409, 'Only reserved stays can be held for a late arrival');
+            $until = trim((string)($b['until'] ?? ''));
+            if ($until === '') {
+                unset($a['late_until'], $a['late_by']);
+                $this->set('allocs', $a['id'], $a);
+                $this->log($u['name'], 'Removed the late-arrival hold of ' . $a['tenant'] . ' (' . $roomLabel . ')');
+                return ['ok' => true];
+            }
+            $t = preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $until) ? strtotime($until) : false;
+            if (!$t) $this->fail(400, 'Enter the expected arrival date and time');
+            if ($t <= time()) $this->fail(400, 'The expected arrival must be later than now');
+            if (substr($until, 0, 10) >= (string)$a['out']) $this->fail(400, 'The expected arrival must be before the check-out date (' . $a['out'] . ')');
+            $a['late_until'] = $until;
+            $a['late_by'] = $u['name'];
+            $this->set('allocs', $a['id'], $a);
+            $when = date('M j, g:i A', $t);
+            $this->log($u['name'], 'Holding the stay of ' . $a['tenant'] . ' (' . $roomLabel . ') for a late arrival, expected ' . $when);
+            $this->notify([$other], 'allocation', $u['name'] . ': ' . $a['tenant'] . ' is arriving late (expected ' . $when . '). ' . $roomLabel . ' stays reserved for them.', 'allocation');
+            return ['ok' => true];
+        }
+
+        // guest arrived after being marked no-show: valid again and checked in, if the unit is still free.
+        if ($action === 'arrived') {
+            if ($a['status'] !== 'No-show') $this->fail(409, 'Only no-show stays can be checked in this way');
+            if ((string)$a['out'] <= $this->day(0)) $this->fail(409, 'The stay has already ended (check-out ' . $a['out'] . '). Make a new allocation instead.');
+            if (!$room) $this->fail(409, 'The room no longer exists');
+            if ($room['status'] === 'Maintenance') $this->fail(409, 'That room is under maintenance');
+            $this->tx(function () use ($a, $room, $u) {
+                $from = $this->day(0);
+                $to = max((string)$a['out'], $this->day(1));
+                foreach ($this->list('allocs') as $o) {
+                    if ($o['id'] === $a['id'] || $o['room'] !== $a['room'] || (string)$o['bed'] !== (string)$a['bed']) continue;
+                    if ($o['status'] === 'Checked In' || $this->holdsNights($o, $from, $to)) {
+                        $this->fail(409, $this->unitLabel((string)$a['room'], (string)$a['bed']) . ' was given to ' . $o['tenant'] . ' after the no-show. Make a new allocation in another unit.');
+                    }
+                }
+                // The stay bill was removed at the no-show: put it back as it was.
+                $has = false;
+                foreach ($this->list('bills') as $x) {
+                    if (($x['alloc'] ?? '') === $a['id'] && $x['status'] === 'Unpaid') $has = true;
+                }
+                if (!$has) {
+                    $this->put('bills', $this->uid('B'), [
+                        'tenant' => $a['tenant'], 'tid' => $a['tid'] ?? '', 'alloc' => $a['id'], 'room' => $room['id'], 'bed' => $a['bed'],
+                        'desc' => $this->stayDesc($room, (string)$a['in'], (string)$a['out'], (string)$a['bed']),
+                        'amt' => $this->stayAmount($room, (string)$a['in'], (string)$a['out']),
+                        'status' => 'Unpaid', 'date' => $this->day(0),
+                        'paid_at' => '', 'method' => '', 'refno' => '', 'recv_by' => '', 'recv_id' => '',
+                    ]);
+                }
+                unset($a['noshow_at'], $a['noshow_by'], $a['late_until'], $a['late_by']);
+                $a['status'] = 'Checked In';
+                $a['cin_at'] = $this->stamp();
+                $a['cin_by'] = $u['name'];
+                $this->set('allocs', $a['id'], $a);
+                $room['status'] = 'Occupied';
+                $this->set('rooms', $room['id'], $room);
+            });
+            $this->log($u['name'], 'Checked in ' . $a['tenant'] . ' (' . $roomLabel . ') who arrived after being marked no-show; stay bill restored');
+            $this->notify([$other], 'allocation', $u['name'] . ' checked in ' . $a['tenant'] . ' (' . $roomLabel . '): they arrived late, after being marked no-show', 'allocation');
+            return ['ok' => true];
+        }
+
+        // no-show: a reserved guest who did not come (either role, from the check-in date on)
+        if ($action === 'noshow') {
+            if ($a['status'] !== 'Reserved') $this->fail(409, 'Only reserved stays can be marked as no-show');
+            if ((string)$a['in'] > $this->day(0)) $this->fail(409, 'The check-in date has not come yet. Cancel the stay instead.');
+            $removed = $this->markNoShow($a, $u['name']);
+            if ($removed < 0) $this->fail(409, 'This stay was already changed. The page shows the latest now.');
+            $this->log($u['name'], 'Marked ' . $a['tenant'] . ' as no-show (' . $roomLabel . ', ' . $a['in'] . ')' . ($removed ? '; removed ' . $removed . ' unpaid bill(s)' : ''));
+            $this->notify([$other], 'allocation', $u['name'] . ' marked ' . $a['tenant'] . ' as no-show (' . $roomLabel . ', ' . $a['in'] . '). The unit is free again.', 'allocation');
+            return ['ok' => true];
+        }
+
         // cancel
         if ($a['status'] !== 'Reserved') $this->fail(409, 'Only reserved stays can be cancelled');
         $removed = $this->tx(function () use ($a) {
@@ -1134,6 +1327,67 @@ class ApiController extends Controller
         $this->log($u['name'], 'Cancelled the stay of ' . $a['tenant'] . ' (' . $roomLabel . ', ' . $a['in'] . ')' . ($removed ? '; removed ' . $removed . ' unpaid bill(s)' : ''));
         $this->notify(['employee'], 'allocation', $u['name'] . ' cancelled the stay of ' . $a['tenant'] . ' (' . $roomLabel . ', ' . $a['in'] . ')', 'allocation');
         return ['ok' => true];
+    }
+
+    /** Marks a reserved stay No-show: the unit is freed and its unpaid stay bill removed. Returns the bills removed, or -1 if it was no longer reserved. */
+    private function markNoShow(array $a, string $by): int
+    {
+        return $this->tx(function () use ($a, $by) {
+            $cur = $this->get('allocs', $a['id']);
+            if (!$cur || $cur['status'] !== 'Reserved') return -1;
+            $cur['status'] = 'No-show';
+            $cur['noshow_at'] = $this->stamp();
+            $cur['noshow_by'] = $by;
+            $this->set('allocs', $cur['id'], $cur);
+            return $this->deleteUnpaidBillsOf($cur['id']);
+        });
+    }
+
+    /**
+     * Automatic no-show: a reserved guest who has not checked in Settings > Limits & alerts > "Mark no-show after"
+     * days after the check-in date is marked No-show, so the unit is free again. Runs on every request (one quick
+     * query; it only writes when there is something to mark) and tells both staff roles.
+     */
+    /** When a reserved stay becomes a no-show: the check-in time on the check-in date plus the set hours, or the late-arrival hold if later. */
+    private function noShowDeadline(array $a, int $hours, string $cin): int
+    {
+        $base = (strtotime((string)$a['in'] . ' ' . $cin) ?: 0) + 3600 * $hours;
+        $hold = (string)($a['late_until'] ?? '');
+        return max($base, $hold !== '' ? (strtotime($hold) ?: 0) : 0);
+    }
+
+    /**
+     * Automatic no-show: a reserved guest who has not checked in "Mark no-show after" hours after the check-in time
+     * (Settings > Limits & alerts) is marked No-show, so the unit is free again. A late-arrival hold set by the desk
+     * moves this later. Runs on every request (one quick query; it only writes when something is due) and tells both roles.
+     */
+    private function noShowSweep(): void
+    {
+        try {
+            $settings = $this->kvGet('settings') ?? [];
+            $hours = $this->limits($settings)['noShowHours'];
+            $cin = preg_match('/^\d{1,2}:\d{2}$/', (string)($settings['cin'] ?? '')) ? (string)$settings['cin'] : '14:00';
+            $rows = $this->all("SELECT id FROM docs WHERE col='allocs' AND json_extract(json,'$.status')='Reserved' AND json_extract(json,'$.in') <= ?", [$this->day(0)]);
+            $done = [];
+            foreach ($rows as $row) {
+                $a = $this->get('allocs', $row['id']);
+                if (!$a || time() < $this->noShowDeadline($a, $hours, $cin)) continue;
+                if ($this->markNoShow($a, 'System') >= 0) {
+                    $where = $this->unitLabel((string)$a['room'], (string)$a['bed']);
+                    $this->log('System', 'Marked ' . $a['tenant'] . ' as no-show (' . $where . ', ' . $a['in'] . '): not checked in ' . $hours . ' hours after the check-in time'
+                        . (($a['late_until'] ?? '') !== '' ? ' or by the expected late arrival (' . $a['late_until'] . ')' : ''), 'system');
+                    $done[] = $a['tenant'] . ' (' . $where . ', ' . $a['in'] . ')';
+                }
+            }
+            if ($done) {
+                $this->notify(['admin', 'employee'], 'allocation', 'No-show: ' . implode(', ', array_slice($done, 0, 3)) . (count($done) > 3 ? ' and ' . (count($done) - 3) . ' more' : '')
+                    . ' did not arrive, so ' . (count($done) === 1 ? 'the reservation was' : 'the reservations were') . ' marked no-show and the unit' . (count($done) === 1 ? ' is' : 's are')
+                    . ' free again. If they still come, use "Guest arrived · check in".', 'allocation', [], [], true);
+            }
+        } catch (Throwable $e) {
+            // Never let this housekeeping break the request itself.
+            log_message('error', 'No-show sweep: {message}', ['message' => $e->getMessage()]);
+        }
     }
 
     private function deleteAlloc(string $id): array
@@ -1648,8 +1902,9 @@ class ApiController extends Controller
         if ($r['status'] !== 'Pending') $this->fail(409, 'This reservation was already decided');
 
         $reason = $status === 'Declined' ? mb_substr(trim((string)(is_scalar($b['reason'] ?? null) ? $b['reason'] : '')), 0, 200) : '';
-        $alloc = $this->tx(function () use ($r, $status, $u, $reason) {
-            $alloc = $status === 'Approved' ? $this->approve($r) : null;
+        $sameGuest = ($b['sameGuest'] ?? false) === true; // the admin confirmed a second unit for this guest
+        $alloc = $this->tx(function () use ($r, $status, $u, $reason, $sameGuest) {
+            $alloc = $status === 'Approved' ? $this->approve($r, $sameGuest) : null;
             $r['status'] = $status;
             $r['decided_by'] = $u['name'];
             $r['reason'] = $reason;
@@ -1680,22 +1935,21 @@ class ApiController extends Controller
     }
 
     /** Creates the tenant (if new), the stay and its bill for an approved reservation. Call inside tx(). */
-    private function approve(array $r): array
+    private function approve(array $r, bool $sameGuest = false): array
     {
         $room = $this->get('rooms', $r['room']);
         if (!$room) $this->fail(400, 'That room no longer exists');
         if ($room['status'] === 'Maintenance') $this->fail(409, 'That room is under maintenance');
-        if (!$this->freeBeds($room)) $this->fail(409, 'No free unit in that room');
 
         // Reuse a tenant only when the name AND the phone or email match, so a guest who merely shares a
         // name never gets someone else's bills (or adds theirs to that person's balance).
         $tenant = null;
-        $contact = strtolower(trim((string)$r['contact']));
-        $digits = fn($x) => preg_replace('/\D+/', '', (string)$x);
+        // Phones compare by their last 10 digits, so 0917 123 4567 and +63 917 123 4567 are the same guest.
+        $contact = $this->contactKey((string)$r['contact']);
         foreach ($this->list('tenants') as $t) {
             if (strcasecmp(trim($t['name']), trim($r['name'])) !== 0 || $contact === '') continue;
-            $sameEmail = strtolower(trim((string)($t['email'] ?? ''))) === $contact;
-            $samePhone = $digits($contact) !== '' && $digits($t['phone'] ?? '') === $digits($contact);
+            $sameEmail = $this->contactKey((string)($t['email'] ?? '')) === $contact;
+            $samePhone = $this->contactKey((string)($t['phone'] ?? '')) === $contact;
             if ($sameEmail || $samePhone) {
                 $tenant = $t;
                 break;
@@ -1712,8 +1966,13 @@ class ApiController extends Controller
         }
         $out = $this->validDate((string)($r['out'] ?? '')) && $r['out'] > $r['date'] ? $r['out'] : date('Y-m-d', strtotime($r['date'] . ' +1 day'));
         $beds = max(1, (int)($r['beds'] ?? 1));
-        $free = count($this->freeBeds($room));
-        if ($beds > $free) $this->fail(409, 'Only ' . $free . ' unit' . ($free === 1 ? ' is' : 's are') . ' free in that room now (the guest asked for ' . $beds . ')');
+        // Units free on every night of the requested stay (not just tonight).
+        $free = count($this->freeUnits($room, $r['date'], $out));
+        if ($beds > $free) $this->fail(409, ($free ? 'Only ' . $free . ' unit' . ($free === 1 ? ' is' : 's are') : 'No unit is') . ' free in ' . $room['name'] . ' for ' . $r['date'] . ' → ' . $out . ' (the guest asked for ' . $beds . ')');
+        // An existing guest who already has a stay on those nights would be booked twice.
+        if (!empty($tenant['id']) && !$sameGuest && ($clash = $this->guestClash($tenant['id'], $r['date'], $out))) {
+            $this->fail(409, $tenant['name'] . ' already has ' . $this->stayWhere($clash) . '. Decline this request, or approve anyway to give them another unit.');
+        }
         if ($beds > 1) {
             $first = null;
             $letters = [];
@@ -1911,6 +2170,9 @@ class ApiController extends Controller
         }
         $settings['online'] = ($s['online'] ?? true) !== false;
         $settings['fees'] = is_array($s['fees'] ?? null) ? $s['fees'] : [];
+        // The website's booking limits, so the reservation form can follow them.
+        $L = $this->limits($s);
+        $settings['limits'] = ['ahead' => $L['ahead'], 'maxNights' => $L['maxNights'], 'units' => $L['units'], 'waiting' => $L['waiting']];
 
         $rooms = array_map(fn($r) => [
             'id' => $r['id'], 'name' => (string)$r['name'], 'beds' => (int)$r['beds'],
@@ -1994,30 +2256,65 @@ class ApiController extends Controller
         $room = $this->get('rooms', mb_substr($this->field($b, 'room'), 0, 40));
         if (!$room) $this->fail(400, 'Please choose a room');
 
+        // Limits from Settings > Limits & alerts: the website ones apply to guests ($extra is empty), the longest stay to everyone.
+        $guest = !$extra;
+        $L = $this->limits();
         $date = $this->field($b, 'date');
-        if (!$this->validDate($date) || $date < $this->day(0) || $date > $this->day(365)) {
-            $this->fail(400, 'Choose a move-in date from today up to one year ahead');
+        $ahead = $guest ? $L['ahead'] : 365;
+        if (!$this->validDate($date) || $date < $this->day(0)) $this->fail(400, 'Choose a move-in date from today on');
+        if ($date > $this->day($ahead)) {
+            $this->fail(400, $guest
+                ? 'Online reservations open up to ' . $ahead . ' day' . ($ahead === 1 ? '' : 's') . ' ahead. Choose a move-in date on or before ' . date('M j, Y', strtotime($this->day($ahead))) . '.'
+                : 'Choose a move-in date up to one year ahead');
         }
         // Check-out: after move-in, at most a year later (older pages send none: one night).
         $out = $this->field($b, 'out');
         if ($out === '') $out = date('Y-m-d', strtotime($date . ' +1 day'));
-        if (!$this->validDate($out) || $out <= $date || $out > date('Y-m-d', strtotime($date . ' +365 days'))) {
-            $this->fail(400, 'Choose a check-out date after the move-in date, up to one year later');
-        }
+        if (!$this->validDate($out) || $out <= $date) $this->fail(400, 'Choose a check-out date after the move-in date');
+        $this->checkStayLength($date, $out);
         $beds = $this->field($b, 'beds');
         $beds = $beds === '' ? 1 : (ctype_digit($beds) ? (int)$beds : 0);
-        if ($beds < 1 || $beds > 26) $this->fail(400, 'Choose how many beds you need');
+        if ($beds < 1 || $beds > 26) $this->fail(400, 'Choose how many units you need');
+        if ($guest && $beds > $L['units']) {
+            $this->fail(400, 'You can request up to ' . $L['units'] . ' unit' . ($L['units'] === 1 ? '' : 's') . ' at a time. For more, message us.');
+        }
         $note = mb_substr($this->field($b, 'note'), 0, 500);
 
-        $ref = $this->tx(function () use ($name, $contact, $room, $date, $out, $beds, $note, $extra) {
-            $free = count($this->freeBeds($room));
-            $room = array_merge($room, ['free' => $free]);
-            if (!$this->isBookable($room)) $this->fail(409, 'That room is fully booked or under maintenance');
-            if ($beds > $free) $this->fail(409, 'Only ' . $free . ' unit' . ($free === 1 ? ' is' : 's are') . ' free in that room right now');
+        $ref = $this->tx(function () use ($name, $contact, $room, $date, $out, $beds, $note, $extra, $guest, $L) {
+            if (($room['status'] ?? '') === 'Maintenance') $this->fail(409, 'That room is under maintenance. Please choose another room.');
+            // Enough units free on every night of the stay?
+            $free = count($this->freeUnits($room, $date, $out));
+            if ($free < 1) $this->fail(409, $room['name'] . ' is fully booked for ' . $date . ' → ' . $out . '. Please choose other dates or another room.');
+            if ($beds > $free) $this->fail(409, 'Only ' . $free . ' unit' . ($free === 1 ? ' is' : 's are') . ' free in ' . $room['name'] . ' for those dates');
+            // The same person twice on the same nights: a request still waiting, or a stay already booked.
+            $key = $this->contactKey($contact);
             foreach ($this->list('res') as $r) {
-                if ($r['status'] === 'Pending' && $r['room'] === $room['id'] && $r['date'] === $date
-                    && mb_strtolower((string)$r['contact']) === mb_strtolower($contact)) {
-                    $this->fail(409, $extra ? 'A pending request for this guest, room and date already exists.' : 'You already sent this reservation. Check its status with your reference number.');
+                if ($r['status'] === 'Pending' && $key !== '' && $this->contactKey((string)$r['contact']) === $key
+                    && $r['date'] < $out && $date < ($r['out'] ?: date('Y-m-d', strtotime($r['date'] . ' +1 day')))) {
+                    $this->fail(409, $extra
+                        ? 'This guest already has request ' . $r['ref'] . ' waiting for the admin on overlapping dates.'
+                        : 'You already have reservation ' . $r['ref'] . ' for overlapping dates. Check its status with that reference number.');
+                }
+            }
+            // A guest may have only so many requests waiting at once (told apart by phone or email).
+            if ($guest && $key !== '') {
+                $waiting = array_values(array_filter($this->list('res'),
+                    fn($r) => $r['status'] === 'Pending' && $this->contactKey((string)$r['contact']) === $key));
+                if (count($waiting) >= $L['waiting']) {
+                    $refs = implode(', ', array_map(fn($r) => $r['ref'], array_slice($waiting, 0, 3)));
+                    $this->fail(409, 'You already have ' . count($waiting) . ' request' . (count($waiting) === 1 ? '' : 's') . ' waiting for review ('
+                        . $refs . '). Please wait until ' . (count($waiting) === 1 ? 'it is' : 'they are') . ' decided before sending another.');
+                }
+            }
+            if ($key !== '') {
+                foreach ($this->list('tenants') as $t) {
+                    $same = $this->contactKey((string)($t['email'] ?? '')) === $key || $this->contactKey((string)($t['phone'] ?? '')) === $key;
+                    if (!$same || strcasecmp(trim($t['name']), trim($name)) !== 0) continue;
+                    if ($clash = $this->guestClash($t['id'], $date, $out)) {
+                        $this->fail(409, $extra
+                            ? $t['name'] . ' already has ' . $this->stayWhere($clash) . '.'
+                            : 'You already have a booking on those dates. Message us if you need to change it.');
+                    }
                 }
             }
             do {
@@ -2027,6 +2324,7 @@ class ApiController extends Controller
                 'ref' => $ref, 'owner' => '', 'name' => $name, 'contact' => $contact,
                 'room' => $room['id'], 'date' => $date, 'out' => $out, 'beds' => $beds, 'note' => $note,
                 'status' => 'Pending', 'decided_by' => '', 'reason' => '', 'src' => '', 'by' => '', 'by_id' => '',
+                'at' => gmdate('c'),
             ], $extra));
             return $ref;
         });
@@ -2085,7 +2383,7 @@ class ApiController extends Controller
         $topic = $this->field($b, 'topic');
         if (!in_array($topic, $this->enum['inq.topic'], true)) $topic = '';
 
-        $doc = ['name' => $name, 'contact' => $contact, 'topic' => $topic, 'msg' => $msg, 'date' => $this->day(0)];
+        $doc = ['name' => $name, 'contact' => $contact, 'topic' => $topic, 'msg' => $msg, 'date' => $this->day(0), 'at' => gmdate('c')];
         $this->put('inq', $this->uid('Q'), $doc);
         $this->log($name, 'Sent an inquiry from the guest page', 'guest');
         $short = $len > 80 ? mb_substr($msg, 0, 80) . '…' : $msg;
@@ -2132,6 +2430,108 @@ class ApiController extends Controller
         return (($this->kvGet('settings') ?? [])['online'] ?? true) !== false;
     }
 
+    /** The thresholds from Settings > Limits & alerts; anything missing or out of range is the default. */
+    private function limits(?array $settings = null): array
+    {
+        $settings ??= $this->kvGet('settings') ?? [];
+        $raw = is_array($settings['limits'] ?? null) ? $settings['limits'] : [];
+        $out = [];
+        foreach (self::LIMITS as $k => [$def, $lo, $hi]) {
+            $v = $raw[$k] ?? null;
+            $out[$k] = is_int($v) && $v >= $lo && $v <= $hi ? $v : $def;
+        }
+        return $out;
+    }
+
+    /** Validates the Limits & alerts form: every value a whole number inside its range. */
+    private function cleanLimits(mixed $b): array
+    {
+        if (!is_array($b)) $this->fail(400, 'Invalid limits');
+        $out = [];
+        foreach (self::LIMITS as $k => [$def, $lo, $hi, $label]) {
+            $v = $b[$k] ?? $def;
+            if (is_string($v) && preg_match('/^\d+$/', trim($v))) $v = (int)trim($v);
+            if (is_float($v) && floor($v) === $v) $v = (int)$v;
+            if (!is_int($v)) $this->fail(400, $label . ': enter a whole number');
+            if ($v < $lo || $v > $hi) $this->fail(400, $label . ': enter a number from ' . $lo . ' to ' . $hi);
+            $out[$k] = $v;
+        }
+        return $out;
+    }
+
+    /** Refuses a stay longer than the Longest stay limit. */
+    private function checkStayLength(string $in, string $out): void
+    {
+        $max = $this->limits()['maxNights'];
+        if ($this->nights($in, $out) > $max) {
+            $this->fail(400, 'A stay can be at most ' . $max . ' night' . ($max === 1 ? '' : 's') . '. Choose an earlier check-out date.');
+        }
+    }
+
+    /**
+     * What is past its alert threshold right now: {res, bills, maint, inq} => ids. Each item that has just become
+     * overdue is told once in the bell (the keys already told are kept in kv 'late_told').
+     */
+    private function overdueSweep(array $L, array $bills, array $res, array $maint, array $inq): array
+    {
+        $now = time();
+        $ts = fn(string $x) => $x === '' ? null : (strtotime($x) ?: null);
+        $late = [
+            // A request without a sent time (made before this was added) is never flagged.
+            'res' => array_values(array_filter($res, fn($r) => $r['status'] === 'Pending'
+                && ($t = $ts((string)($r['at'] ?? ''))) !== null && $t <= $now - 3600 * $L['resHours'])),
+            'bills' => array_values(array_filter($bills, fn($x) => $x['status'] === 'Unpaid'
+                && (string)($x['date'] ?? '') !== '' && $x['date'] <= $this->day(-$L['billDays']))),
+            'maint' => array_values(array_filter($maint, fn($m) => $m['status'] !== 'Resolved'
+                && (string)($m['date'] ?? '') !== '' && $m['date'] <= $this->day(-$L['maintDays']))),
+            // Older inquiries have only a date: counted from the start of that day.
+            'inq' => array_values(array_filter($inq, fn($q) => ($q['ans_by'] ?? '') === '' && ($q['spam'] ?? '') === '' && ($q['res'] ?? '') === ''
+                && ($t = $ts((string)(($q['at'] ?? '') ?: ($q['date'] ?? '')))) !== null && $t <= $now - 3600 * $L['inqHours'])),
+        ];
+        $ids = array_map(fn($list) => array_map(fn($x) => $x['id'], $list), $late);
+
+        $keys = [];
+        foreach ($ids as $c => $list) {
+            foreach ($list as $id) $keys[] = $c . ':' . $id;
+        }
+        $told = $this->kvGet('late_told');
+        $told = is_array($told) ? $told : [];
+        sort($keys);
+        sort($told);
+        if ($keys === $told) return $ids;
+
+        $this->tx(function () use ($keys, $late, $L) {
+            // Read again inside the write lock, so two screens refreshing at once tell it only once.
+            $told = $this->kvGet('late_told');
+            $told = is_array($told) ? $told : [];
+            $new = fn(string $c) => array_values(array_filter($late[$c], fn($x) => !in_array($c . ':' . $x['id'], $told, true)));
+            $count = fn(int $n, string $one, string $many) => $n . ' ' . ($n === 1 ? $one : $many);
+            $names = fn(array $xs, callable $f) => implode(', ', array_map($f, array_slice($xs, 0, 3))) . (count($xs) > 3 ? ' and ' . (count($xs) - 3) . ' more' : '');
+
+            if ($xs = $new('res')) {
+                $this->notify(['admin'], 'reservation', $count(count($xs), 'reservation request has', 'reservation requests have') . ' waited over '
+                    . $L['resHours'] . ' h for a decision: ' . $names($xs, fn($r) => $r['ref'] . ' ' . $r['name']), 'allocation', [], ['admin'], true);
+            }
+            if ($xs = $new('bills')) {
+                $this->notify(['admin', 'employee'], 'billing', $count(count($xs), 'bill is', 'bills are') . ' unpaid for over '
+                    . $count($L['billDays'], 'day', 'days') . ': ' . $names($xs, fn($x) => ($x['tenant'] ?? '') . ' (' . number_format((float)$x['amt'], 2) . ')'),
+                    'billing', [], ['admin', 'employee'], true);
+            }
+            if ($xs = $new('maint')) {
+                $this->notify(['admin'], 'maint', $count(count($xs), 'repair is', 'repairs are') . ' still not fixed after '
+                    . $count($L['maintDays'], 'day', 'days') . ': ' . $names($xs, fn($m) => $this->unitLabel((string)$m['room'], (string)($m['bed'] ?? '')) . ' - ' . mb_substr((string)$m['issue'], 0, 40)),
+                    count($xs) === 1 ? 'maint#' . $xs[0]['id'] : 'maint', [], ['admin'], true);
+            }
+            if ($xs = $new('inq')) {
+                $this->notify(['admin', 'employee'], 'inquiry', $count(count($xs), 'guest inquiry has', 'guest inquiries have') . ' no answer after '
+                    . $L['inqHours'] . ' h: ' . $names($xs, fn($q) => $q['name']), 'inq', [], ['employee'], true);
+            }
+            // Keep only what is still overdue, so an item that is settled and later overdue again is told again.
+            $this->kvSet('late_told', $keys);
+        });
+        return $ids;
+    }
+
     // ------------------------------------------------------------------
     // Settings, users, notifications
     // ------------------------------------------------------------------
@@ -2160,7 +2560,19 @@ class ApiController extends Controller
             $s[$k] = $url;
         }
         $s['fees'] = array_key_exists('fees', $b) ? $this->cleanFees($b['fees']) : $this->cleanFees($old['fees'] ?? []);
+        $oldLimits = $this->limits($old);
+        $s['limits'] = array_key_exists('limits', $b) ? $this->cleanLimits($b['limits']) : $oldLimits;
         $this->kvSet('settings', $s);
+        if ($s['limits'] !== $oldLimits) {
+            $changed = [];
+            foreach (self::LIMITS as $k => [, , , $label]) {
+                if ($s['limits'][$k] !== $oldLimits[$k]) $changed[] = $label . ' ' . $oldLimits[$k] . ' -> ' . $s['limits'][$k];
+            }
+            $this->log($u['name'], 'Changed limits & alerts: ' . implode(', ', $changed));
+            $this->notify(['employee'], 'settings', $u['name'] . ' changed the limits & alerts (' . implode(', ', $changed) . ')', 'dashboard');
+        }
+        // Saved from the Limits & alerts tab: the hotel profile did not change, so no hotel-settings notice.
+        if (!empty($b['limitsOnly'])) return $s;
 
         $profileChanged = false;
         foreach (['name', 'cur', 'cin', 'cout', 'email', 'phone'] as $k) {
@@ -2309,7 +2721,7 @@ class ApiController extends Controller
      * (every active user with that role) or 'u:<userId>'. The acting user
      * and anyone in $exclude never receive it.
      */
-    private function notify(array $to, string $type, string $msg, string $page, array $exclude = [], array $actionFor = []): void
+    private function notify(array $to, string $type, string $msg, string $page, array $exclude = [], array $actionFor = [], bool $includeSelf = false): void
     {
         // $actionFor: roles for which this notice is a to-do (shown under "Needs action" in the bell).
         $uids = [];
@@ -2328,7 +2740,8 @@ class ApiController extends Controller
                 }
             }
         }
-        if ($this->user) $exclude[] = $this->user['id'];
+        // The one who did it is not told about their own action (an automatic notice, $includeSelf, is for everyone).
+        if ($this->user && !$includeSelf) $exclude[] = $this->user['id'];
         $uids = array_diff(array_unique($uids), $exclude);
         if (!$uids) return;
 
@@ -2474,7 +2887,7 @@ class ApiController extends Controller
     private function roomsWithBeds(array $allocs): array
     {
         return array_map(function ($r) use ($allocs) {
-            $r['free'] = (int)$r['beds'] - count(array_filter($allocs, fn($a) => $a['room'] === $r['id'] && $this->isActive($a)));
+            $r['free'] = count($this->freeBeds($r, $allocs)); // units free tonight
             $r['guests'] = count(array_filter($allocs, fn($a) => $a['room'] === $r['id'] && $a['status'] === 'Checked In'));
             return $r;
         }, $this->list('rooms'));
@@ -2505,16 +2918,81 @@ class ApiController extends Controller
         return count(array_filter($this->list('allocs'), fn($a) => $a['room'] === $roomId && $a['status'] === 'Checked In'));
     }
 
-    /** Free bed letters of a room (A, B, ...). */
-    private function freeBeds(array $room): array
+    // ----- Double-booking rules -----
+    // A unit can hold one stay per night. Two stays clash when they share a night: a.in < b.out and b.in < a.out
+    // (the check-out day is free for the next guest). Reserved and Checked In stays hold their unit; a guest
+    // still checked in after the planned check-out keeps it until they are checked out.
+
+    /** The nights a stay holds its unit, as [first night, day after the last night]. */
+    private function holdSpan(array $a): array
     {
-        $used = array_column($this->activeStays($room['id']), 'bed');
+        $in = (string)$a['in'];
+        $out = (string)$a['out'];
+        if (($a['status'] ?? '') === 'Checked In') {
+            $today = $this->day(0);
+            // Past the check-out date and not checked out: still in the unit tonight. (Leaving today frees
+            // tonight for the next guest; their check-in waits until this guest is checked out.)
+            if ($out < $today) $out = $this->day(1);
+            if ($in > $today) $in = $today;          // checked in early: in the unit from today
+        }
+        return [$in, $out];
+    }
+
+    /** Does this active stay hold its unit on any night of [in, out)? */
+    private function holdsNights(array $a, string $in, string $out): bool
+    {
+        if (!$this->isActive($a)) return false;
+        [$s, $e] = $this->holdSpan($a);
+        return $s < $out && $in < $e;
+    }
+
+    /**
+     * Unit letters of a room that are free on every night of [in, out) (A, B, ...).
+     * $skip: a stay id to ignore (the stay being checked in itself).
+     */
+    private function freeUnits(array $room, string $in, string $out, string $skip = '', ?array $allocs = null): array
+    {
+        $used = [];
+        foreach ($allocs ?? $this->list('allocs') as $a) {
+            if ($a['room'] !== $room['id'] || ($a['id'] ?? '') === $skip) continue;
+            if ($this->holdsNights($a, $in, $out)) $used[(string)$a['bed']] = true;
+        }
         $free = [];
         for ($i = 0; $i < min(26, (int)$room['beds']); $i++) {
-            if (!in_array(chr(65 + $i), $used, true)) $free[] = chr(65 + $i);
+            if (!isset($used[chr(65 + $i)])) $free[] = chr(65 + $i);
         }
-        // Never offer more beds than the room has left.
-        return array_slice($free, 0, max(0, (int)$room['beds'] - count($used)));
+        return $free;
+    }
+
+    /** Units free tonight (what the guest page and the room cards show). */
+    private function freeBeds(array $room, ?array $allocs = null): array
+    {
+        return $this->freeUnits($room, $this->day(0), $this->day(1), '', $allocs);
+    }
+
+    /** An active stay of this tenant that shares a night with [in, out), or null. */
+    private function guestClash(string $tid, string $in, string $out): ?array
+    {
+        foreach ($this->list('allocs') as $a) {
+            if (($a['tid'] ?? '') === $tid && $this->holdsNights($a, $in, $out)) return $a;
+        }
+        return null;
+    }
+
+    /** "DMR-002 (Deluxe Mixed Room), Dec 3 → Dec 5" for clash messages. */
+    private function stayWhere(array $a): string
+    {
+        $d = fn($x) => date('M j', strtotime((string)$x) ?: time());
+        return $this->unitLabel((string)$a['room'], (string)$a['bed']) . ', ' . $d($a['in']) . ' → ' . $d($a['out']);
+    }
+
+    /** Phone or email in a comparable form: lower-case email, or the last 10 digits of a phone number. */
+    private function contactKey(string $c): string
+    {
+        $c = strtolower(trim($c));
+        if (str_contains($c, '@')) return $c;
+        $digits = preg_replace('/\D+/', '', $c);
+        return strlen($digits) > 10 ? substr($digits, -10) : $digits;
     }
 
     private function nights(string $in, string $out): int
@@ -2627,17 +3105,27 @@ class ApiController extends Controller
     }
 
     /** Runs $fn in a transaction; rolls back on any error. */
+    /**
+     * Runs $fn as one transaction. BEGIN IMMEDIATE takes the write lock before anything is read, so two
+     * bookings sent at the same moment run one after the other: the second one sees the first and is refused
+     * instead of both taking the same unit. (A nested call joins the outer transaction.)
+     */
+    private int $txDepth = 0;
+
     private function tx(callable $fn): mixed
     {
-        $this->db->transBegin();
+        if ($this->txDepth > 0) return $fn();
+        $this->db->simpleQuery('BEGIN IMMEDIATE');
+        $this->txDepth = 1;
         try {
             $result = $fn();
-            if ($this->db->transStatus() === false) throw new \RuntimeException('Database transaction failed');
-            $this->db->transCommit();
+            $this->db->simpleQuery('COMMIT');
             return $result;
         } catch (Throwable $e) {
-            $this->db->transRollback();
+            $this->db->simpleQuery('ROLLBACK');
             throw $e;
+        } finally {
+            $this->txDepth = 0;
         }
     }
 

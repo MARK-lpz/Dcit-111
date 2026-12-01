@@ -7,7 +7,7 @@
 import { html, useState, useEffect } from '../../lib/react.js';
 import { Badge, Ic, Page, Tbl, Btn, useModal, usePage, initials, ask } from '../../components/index.js';
 import { money, fmtD, today } from '../../lib/format.js';
-import { tenantName, roomName, billMath, isStayBill, activeStay, unitPlace } from '../../lib/data.js';
+import { tenantName, roomName, billMath, isStayBill, activeStay, unitPlace, isLate, limitsOf } from '../../lib/data.js';
 import { feeUnit } from '../../lib/amenities.js';
 import { PAPERS, printPrefs, savePrintPrefs, printDoc } from '../../lib/print.js';
 import { act } from '../../lib/api.js';
@@ -146,7 +146,7 @@ export default function Billing(c) {
   const isOn = b => (known ? !!ticks.on[b.id] : true);
   const isNew = b => known && !(b.id in ticks.on);
   // A guest shown automatically (first in the list) is pinned as soon as the cashier touches the panel,
-  // so the 20 s refresh re-sorting the list can never switch the guest mid-payment.
+  // so the automatic refresh re-sorting the list can never switch the guest mid-payment.
   const pin = () => { if (cur && !selKey) setSelKey(cur.key); };
 
   const tenants = [...db.tenants].sort((a, b) => a.name.localeCompare(b.name));
@@ -256,6 +256,7 @@ export default function Billing(c) {
         <span className="hint">${g.bills.length} bill${g.bills.length === 1 ? '' : 's'} · ${g.live
           ? (g.live.status === 'Checked In' ? 'staying, ' : 'reserved, ') + roomName(db, g.live.room) + ' ' + g.live.bed
           : g.left ? 'left ' + fmtD(String(g.left.cout_at || g.left.out).slice(0, 10)) : 'no stay'}</span>
+        ${g.bills.some(b => isLate(db, 'bills', b.id)) && html`<span className="bl-late" title=${'Unpaid for over ' + limitsOf(db).billDays + ' days'}><${Badge} t="Overdue"/></span>`}
       </span>
     </button>
   </li>`;
@@ -282,7 +283,7 @@ export default function Billing(c) {
         const math = billMath(db, b);
         return html`<label key=${b.id} className=${'bl-bill' + (isOn(b) ? '' : ' off')}>
           <input type="checkbox" checked=${isOn(b)} onChange=${e => { const on = e.target.checked; setTicks(t => ({ key: g.key, on: { ...(t.key === g.key ? t.on : {}), [b.id]: on } })); }}/>
-          <span className="bl-what"><span><${Badge} t=${isStayBill(b) ? 'Stay' : 'Extra charge'}/> ${b.desc}</span>
+          <span className="bl-what"><span><${Badge} t=${isStayBill(b) ? 'Stay' : 'Extra charge'}/>${isLate(db, 'bills', b.id) && html` <${Badge} t="Overdue"/>`} ${b.desc}</span>
             <span className="hint">Charged ${fmtD(b.date)}${math ? ' · ' + math.text : ''}${isNew(b) ? html` · <b className="bl-new">New, not ticked</b>` : ''}</span></span>
           <b className="mono">${money(b.amt)}</b>
           ${adm && html`<span className="bl-mini">
@@ -346,7 +347,7 @@ export default function Billing(c) {
         ${math && html`<div className="bmath" style=${{ color: math.ok ? 'var(--mut)' : 'var(--warn)' }}>${math.text}</div>`}</div>`;
     }],
     ['Amount', b => html`<b className="mono">${money(b.amt)}</b>`],
-    ['Status', b => html`<div className="row"><${Badge} t=${b.status}/>${b.status === 'Paid' && b.method && html`<${Badge} t=${b.method}/>`}</div>`],
+    ['Status', b => html`<div className="row"><${Badge} t=${b.status}/>${b.status === 'Paid' && b.method && html`<${Badge} t=${b.method}/>`}${b.status === 'Unpaid' && isLate(db, 'bills', b.id) && html`<span title=${'Unpaid for over ' + limitsOf(db).billDays + ' days'}><${Badge} t="Overdue"/></span>`}</div>`],
     ['', b => html`<div className="row">
       ${b.status === 'Unpaid'
         ? html`<${Btn} key="c" onClick=${() => { setView('collect'); pick(gkey(b)); }}>Collect<//>${adm && html`<${Btn} key="e" c="ghost" onClick=${() => edit(b)}>Edit<//>`}`

@@ -1,4 +1,4 @@
-// Reports (both roles): occupancy, visitors, front desk work and (admin) money, for any period.
+// Reports (admin only): occupancy, visitors, front desk work and money, for any period.
 // Layout: one toolbar (report, period, print/Excel) → number tiles → charts side by side → the full table, folded.
 import { html, useState, useEffect } from '../../lib/react.js';
 import { Badge, Ic, Page, Tbl, Stat, Bars, Btn, usePrint } from '../../components/index.js';
@@ -82,7 +82,7 @@ export default function Reports(c) {
 
   // ---------- Visitors: arrivals in the period ----------
   const arrivals = db.allocs
-    .filter(a => a.status !== 'Cancelled' && inRange(a.in, from, to))
+    .filter(a => a.status !== 'Cancelled' && a.status !== 'No-show' && inRange(a.in, from, to))
     .sort((a, b) => a.in.localeCompare(b.in));
   const country = a => (tenant(a.tid).country || '').trim() || 'Unknown';
   const byCountry = countBy(arrivals, country);

@@ -7,7 +7,7 @@ import { RoomCards, useBedSheet, stayActions } from './BedBoard.js';
 import { act } from '../../lib/api.js';
 import { reportIssue, issueType, whereOf } from './ReportIssue.js';
 import { today, fmtD, money, addDays } from '../../lib/format.js';
-import { roomName, tenantName, resStay, bedsUsedOn, unitPlace } from '../../lib/data.js';
+import { roomName, tenantName, resStay, bedsUsedOn, unitPlace, isLate, limitsOf, almostFull } from '../../lib/data.js';
 
 const stayName = (db, a) => tenantName(db, a.tid) || a.tenant;
 const sum = (list, f) => list.reduce((s, x) => s + Number(f(x) || 0), 0);
@@ -79,11 +79,12 @@ function Needs({ title, items }) {
 }
 
 // A number card that is also a button (goes to the page or the section behind the number).
-const Tile = ({ l, v, hint, warn, bar, onClick, tip }) => html`<button type="button" className="card stat dtile" onClick=${onClick} title=${tip}>
+// bad: red number and hint (something is overdue); warn: yellow hint (something is waiting).
+const Tile = ({ l, v, hint, warn, bad, bar, onClick, tip }) => html`<button type="button" className=${'card stat dtile' + (bad ? ' is-bad' : '')} onClick=${onClick} title=${tip}>
   <span className="l">${l}</span>
   <span className="v mono">${v}</span>
   ${bar !== undefined && html`<span className="bar" aria-hidden="true"><i style=${{ width: bar + '%' }}/></span>`}
-  <span className=${'hint' + (warn ? ' warn-t' : '')}>${hint}</span>
+  <span className=${'hint' + (bad ? ' bad-t' : warn ? ' warn-t' : '')}>${hint}</span>
   <span className="dtile-go" aria-hidden="true"><${Ic} n="arrow" s=${14}/></span>
 </button>`;
 
@@ -96,6 +97,39 @@ const jump = id => () => {
   const el = document.getElementById(id);
   if (el) el.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
 };
+
+// Items both roles see when a threshold from Settings › Limits & alerts is passed.
+function thresholdItems(c, jumpTo) {
+  const { db } = c;
+  const L = limitsOf(db);
+  const out = [];
+  const full = almostFull(db);
+  if (full !== null) out.push({
+    k: 'full', ic: 'bed', tone: full === 0 ? 'bad' : 'warn',
+    text: full === 0 ? 'Fully booked tonight: no unit is free' : 'Almost full: only ' + plural(full, 'unit is', 'units are') + ' free tonight',
+    sub: 'Warning at ' + L.almostFull + ' or fewer free units (Settings › Limits & alerts)', btn: ['Rooms', jumpTo],
+  });
+  const lateBills = db.bills.filter(b => b.status === 'Unpaid' && isLate(db, 'bills', b.id));
+  if (lateBills.length) out.push({
+    k: 'lb', n: lateBills.length, ic: 'card', tone: 'bad',
+    text: 'Overdue · ' + plural(lateBills.length, 'bill is', 'bills are') + ' unpaid for over ' + plural(L.billDays, 'day'),
+    sub: money(sum(lateBills, b => b.amt)) + ' · ' + [...new Set(lateBills.map(b => b.tenant))].slice(0, 3).join(', '),
+    btn: ['Billing', () => c.go('billing')],
+  });
+  return out;
+}
+
+// Guest inquiries waiting for a reply; red with the overdue count when some are past the threshold.
+function inqItem(db, sub, open) {
+  const waiting = db.inq.filter(q => !q.ans_by && !q.spam);
+  if (!waiting.length) return [];
+  const late = waiting.filter(q => isLate(db, 'inq', q.id)).length;
+  return [{
+    k: 'iq', n: waiting.length, ic: 'msg', tone: late ? 'bad' : 'inf',
+    text: plural(waiting.length, 'guest inquiry', 'guest inquiries') + ' waiting for a reply' + (late ? ' · ' + late + ' overdue' : ''),
+    sub: (late ? 'No answer after ' + limitsOf(db).inqHours + ' h · ' : '') + sub, btn: ['Open', open, !!late],
+  }];
+}
 
 /* ---------- admin ---------------------------------------------------- */
 
@@ -110,12 +144,14 @@ function AdminDash(c) {
   const [sm, node] = useModal();
   const [pick, sheet] = useBedSheet(c, sm);
 
-  const items = [];
-  // Reservations and walk-in requests waiting for a decision.
-  db.res.filter(r => r.status === 'Pending').sort((a, b) => a.date.localeCompare(b.date)).forEach(r => items.push({
-    k: 'r' + r.ref, ic: 'key', tone: 'warn',
-    text: (r.src === 'walkin' ? 'Walk-in from ' + r.by + ': ' : 'Reservation ' + r.ref + ': ') + r.name + ' · ' + roomName(db, r.room),
-    sub: resStay(r) + (r.note ? ' · “' + r.note + '”' : ''),
+  const L = limitsOf(db);
+  const items = thresholdItems(c, jump('bedboard'));
+  // Reservations and walk-in requests waiting for a decision; the ones past the threshold first, in red.
+  const lateRes = r => isLate(db, 'res', r.ref);
+  db.res.filter(r => r.status === 'Pending').sort((a, b) => lateRes(b) - lateRes(a) || a.date.localeCompare(b.date)).forEach(r => items.push({
+    k: 'r' + r.ref, ic: 'key', tone: lateRes(r) ? 'bad' : 'warn',
+    text: (lateRes(r) ? 'Overdue · ' : '') + (r.src === 'walkin' ? 'Walk-in from ' + r.by + ': ' : 'Reservation ' + r.ref + ': ') + r.name + ' · ' + roomName(db, r.room),
+    sub: (lateRes(r) ? 'Waiting over ' + L.resHours + ' h · ' : '') + resStay(r) + (r.note ? ' · “' + r.note + '”' : ''),
     btn: ['Review', go('allocation'), true],
   }));
   // Charge requests from employees.
@@ -138,22 +174,59 @@ function AdminDash(c) {
     sub: 'Extend the stay or check them out', btn: ['Allocation', go('allocation')] });
   const noShow = o.arrivals.filter(a => a.in < o.t).length;
   if (noShow) items.push({ k: 'ns', n: noShow, ic: 'clock', tone: 'warn', text: plural(noShow, 'reserved guest has', 'reserved guests have') + ' not arrived',
-    sub: 'Their check-in date has passed. Cancel the stay to free the unit.', btn: ['Allocation', go('allocation')] });
-  // New issue reports from employees, not started yet (oldest first). Open shows the report's details.
-  db.maint.filter(m => m.status === 'Open').sort((a, b) => String(a.at || a.date).localeCompare(String(b.at || b.date))).forEach(m => items.push({
-    k: 'm' + m.id, ic: 'tool', tone: 'warn', text: 'New report · ' + issueType(m) + ': ' + m.issue + ' · ' + whereOf(db, m),
-    sub: [m.by && 'Reported by ' + m.by, fmtD(m.date)].filter(Boolean).join(' · '),
+    sub: 'Their check-in date has passed. Mark them no-show in Allocation, or the system does it ' + L.noShowHours + ' hours after the check-in time. If they called to say they are late, use Arriving late.', btn: ['Allocation', go('allocation')] });
+  // Repairs not fixed past the threshold (any status but fixed), then new reports not started yet (oldest first).
+  // Open shows the report's details.
+  const lateM = m => m.status !== 'Resolved' && isLate(db, 'maint', m.id);
+  db.maint.filter(m => lateM(m) || m.status === 'Open').sort((a, b) => lateM(b) - lateM(a) || String(a.at || a.date).localeCompare(String(b.at || b.date))).forEach(m => items.push({
+    k: 'm' + m.id, ic: 'tool', tone: lateM(m) ? 'bad' : 'warn',
+    text: (lateM(m) ? 'Overdue repair · ' : 'New report · ') + issueType(m) + ': ' + m.issue + ' · ' + whereOf(db, m),
+    sub: [lateM(m) && (m.status === 'In Progress' ? 'Being fixed' : 'Not started') + ', not fixed after ' + plural(L.maintDays, 'day'), m.by && 'Reported by ' + m.by, fmtD(m.date)].filter(Boolean).join(' · '),
     btn: ['Open', () => { c.setSel({ maint: m.id, at: Date.now() }); c.go('maint'); }, true],
   }));
   // Locked staff accounts.
   (db.users || []).filter(u => u.active && u.lock > Date.now()).forEach(u => items.push({
-    k: 'u' + u.id, ic: 'lock', tone: 'bad', text: u.name + '’s account is locked', sub: 'After 5 wrong passwords. Reset the password to unlock it.',
+    k: 'u' + u.id, ic: 'lock', tone: 'bad', text: u.name + '’s account is locked', sub: 'After ' + L.lockTries + ' wrong passwords. It opens by itself after ' + L.lockMinutes + ' min, or unlock it in Users.',
     btn: ['Users', go('users')],
   }));
-  const waitingInq = db.inq.filter(q => !q.ans_by && !q.spam).length;
-  if (waitingInq) items.push({ k: 'iq', n: waitingInq, ic: 'msg', tone: 'inf', text: plural(waitingInq, 'guest inquiry', 'guest inquiries') + ' waiting for a reply',
-    sub: 'You or an employee can answer', btn: ['Open', go('inq')] });
-  const waiting = items.reduce((s, x) => s + (x.n || 1), 0);
+  items.push(...inqItem(db, 'You or an employee can answer', go('inq')));
+  // Overdue: requests, bills, repairs and inquiries past their limits (Settings › Limits & alerts).
+  // Each group: [title, one, many, items as { k, text, sub, open }].
+  const to = (sel, page) => () => { sm(null); c.setSel(sel); c.go(page); };
+  const lateGroups = [
+    ['Reservation requests', 'request', 'requests', db.res.filter(r => r.status === 'Pending' && isLate(db, 'res', r.ref)).map(r => ({
+      k: r.ref, text: (r.src === 'walkin' ? 'Walk-in · ' : r.ref + ' · ') + r.name + ' · ' + roomName(db, r.room),
+      sub: 'Waiting over ' + L.resHours + ' h for a decision', open: to({ allocTab: 'req', allocQ: r.ref }, 'allocation'),
+    }))],
+    ['Unpaid bills', 'bill', 'bills', db.bills.filter(b => b.status === 'Unpaid' && isLate(db, 'bills', b.id)).map(b => ({
+      k: b.id, text: b.tenant + ' · ' + money(b.amt), sub: b.desc + ' · billed ' + fmtD(b.date), open: to({ billing: b.tenant, billingTid: b.tid || '' }, 'billing'),
+    }))],
+    ['Repairs', 'repair', 'repairs', db.maint.filter(m => m.status !== 'Resolved' && isLate(db, 'maint', m.id)).map(m => ({
+      k: m.id, text: issueType(m) + ': ' + m.issue, sub: whereOf(db, m) + ' · reported ' + fmtD(m.date) + (m.status === 'In Progress' ? ' · being fixed' : ' · not started'),
+      open: to({ maint: m.id, at: Date.now() }, 'maint'),
+    }))],
+    ['Guest inquiries', 'inquiry', 'inquiries', db.inq.filter(q => !q.ans_by && !q.spam && isLate(db, 'inq', q.id)).map(q => ({
+      k: q.id, text: q.name, sub: (q.msg.length > 70 ? q.msg.slice(0, 70) + '…' : q.msg) + ' · ' + fmtD(q.date), open: to({ inq: q.id }, 'inq'),
+    }))],
+  ].filter(g => g[3].length);
+  const overdueN = sum(lateGroups, g => g[3].length);
+  // The Overdue tile opens this list: each item goes to that exact request, bill, repair or inquiry.
+  const showOverdue = () => sm({
+    title: overdueN ? 'Overdue · ' + overdueN : 'Nothing is overdue',
+    note: overdueN ? 'These are past the limits in Settings › Limits & alerts. Open one to deal with it.' : 'Every request, bill, repair and inquiry is within the limits set in Settings › Limits & alerts.',
+    cta: null,
+    cancel: 'Close',
+    extra: () => html`<div className="od">
+      ${lateGroups.map(([title, , , list]) => html`<section key=${title} className="od-g">
+        <h3>${title} <span>${list.length}</span></h3>
+        ${list.map(x => html`<div key=${x.k} className="od-row">
+          <span className="od-t"><b>${x.text}</b><span className="hint">${x.sub}</span></span>
+          <button type="button" className="btn sm" onClick=${x.open}>Open</button>
+        </div>`)}
+      </section>`)}
+      <button type="button" className="tn-link od-lim" onClick=${to({ settingsTab: 'limits' }, 'settings')}>Change the limits in Settings › Limits & alerts</button>
+    </div>`,
+  });
 
   const days = last7(o.t);
   const occ = days.map(d => ({ d, v: o.beds ? Math.round((bedsUsedOn(db, d, o.t) / o.beds) * 100) : 0 }));
@@ -165,7 +238,8 @@ function AdminDash(c) {
       <${Tile} l="Occupancy" v=${o.pct + '%'} bar=${o.pct} hint=${o.inHouse + ' of ' + o.beds + ' units checked in'} onClick=${jump('bedboard')} tip="Show the bed board"/>
       <${Tile} l="Revenue this month" v=${money(sum(paid, b => b.amt))} hint=${plural(paid.length, 'payment')} onClick=${go('reports')} tip="Open Reports"/>
       <${Tile} l="Unpaid balance" v=${money(sum(unpaid, b => b.amt))} hint=${plural(unpaid.length, 'unpaid bill')} onClick=${go('billing')} tip="Open Billing"/>
-      <${Tile} l="Waiting on you" v=${waiting} warn=${waiting > 0} hint=${waiting ? 'See Needs your decision' : 'Nothing to decide'} onClick=${jump('needs')} tip="Show the list"/>
+      <${Tile} l="Overdue" v=${overdueN} bad=${overdueN > 0} hint=${overdueN ? lateGroups.map(([, one, many, list]) => plural(list.length, one, many)).join(' · ') : 'Nothing overdue'}
+        onClick=${showOverdue} tip="Show the overdue items"/>
     </div>
     <${Needs} title="Needs your decision" items=${items}/>
     <${RoomCards} c=${c} pick=${pick}/>
@@ -192,7 +266,7 @@ function EmployeeDash(c) {
   const { checkIn, checkOut } = stayActions(c, sm);
   const [pick, sheet] = useBedSheet(c, sm);
 
-  const items = [];
+  const items = thresholdItems(c, jump('bedboard'));
   o.departures.forEach(a => items.push({
     k: 'd' + a.id, ic: 'out', tone: a.out < o.t ? 'bad' : 'warn',
     text: 'Check out ' + stayName(db, a) + ' · ' + unitPlace(db, a.room, a.bed),
@@ -224,9 +298,7 @@ function EmployeeDash(c) {
       () => act(c, 'PUT', '/rooms/' + r.id, { status: 'Available' }, r.name + ' is now Available · admin notified')), 'Mark ' + r.name + ' Available']),
     open: go('rooms'), openTip: 'Open Room Status',
   });
-  const waitingInq = db.inq.filter(q => !q.ans_by && !q.spam).length;
-  if (waitingInq) items.push({ k: 'iq', n: waitingInq, ic: 'msg', tone: 'inf', text: plural(waitingInq, 'guest inquiry', 'guest inquiries') + ' waiting for a reply',
-    sub: 'Reply, then mark it answered', btn: ['Open', go('inq')] });
+  items.push(...inqItem(db, 'Reply, then mark it answered', go('inq')));
   // My requests the admin has not decided yet (just so the employee knows they are still open).
   const myWalk = db.res.filter(r => r.status === 'Pending' && r.src === 'walkin' && r.by_id === me).length;
   if (myWalk) items.push({ k: 'mw', n: myWalk, ic: 'clock', tone: 'inf', text: plural(myWalk, 'walk-in request') + ' waiting for the admin', sub: 'You are notified when it is decided', btn: ['View', go('allocation')] });
@@ -248,7 +320,9 @@ function EmployeeDash(c) {
       <${Ic} n="mega" s=${18}/><span><b>${ann.title}</b> · ${ann.body}</span><span className="hint">${fmtD(ann.date)}</span>
     </button>`}
     <div className="grid stats dstats">
-      <${Tile} l="In house" v=${o.inHouse + ' / ' + o.beds} bar=${o.pct} hint=${o.pct + '% of units checked in'} onClick=${jump('bedboard')} tip="Show the bed board"/>
+      <${Tile} l="Rooms to clean" v=${dirty.length} warn=${dirty.length > 0}
+        hint=${dirty.length ? dirty.slice(0, 2).map(r => r.name).join(', ') + (dirty.length > 2 ? ' +' + (dirty.length - 2) : '') : 'All rooms are ready'}
+        onClick=${go('rooms')} tip="Open Room Status to mark them ready"/>
       <${Tile} l="Arriving" v=${o.arrivals.length} warn=${lateIn > 0} hint=${lateIn ? lateIn + ' from earlier days' : 'Check-ins due today'} onClick=${go('allocation')} tip="Open Allocation"/>
       <${Tile} l="Leaving" v=${o.departures.length} warn=${lateOut > 0} hint=${lateOut ? lateOut + ' past their check-out date' : 'Check-outs due today'} onClick=${go('allocation')} tip="Open Allocation"/>
       <${Tile} l="I collected today" v=${money(cash + gcash)} hint=${plural(todayPaid.length, 'payment')} onClick=${go('billing')} tip="Open Billing"/>

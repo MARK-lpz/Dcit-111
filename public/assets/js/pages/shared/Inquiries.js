@@ -6,7 +6,7 @@
 import { html, useState } from '../../lib/react.js';
 import { Ic, Page, Btn, useModal, usePage, ask } from '../../components/index.js';
 import { fmtD, fmtDT, relTime, today, addDays, money, nights } from '../../lib/format.js';
-import { stayAmount, activeStay, roomName, unitPlace } from '../../lib/data.js';
+import { stayAmount, activeStay, roomName, unitPlace, freeUnitsFor, isLate, limitsOf } from '../../lib/data.js';
 import { act } from '../../lib/api.js';
 
 const TABS = [
@@ -92,39 +92,45 @@ export default function Inquiries(c) {
     onSave: async () => { if (await act(c, 'DELETE', '/inq/spam', undefined, 'Spam deleted')) sm(null); },
   });
 
-  const bookable = db.rooms.filter(r => r.status !== 'Maintenance' && Number(r.free) > 0);
+  // Rooms and their units free on every night of the chosen dates (no double booking).
+  const bookable = db.rooms.filter(r => r.status !== 'Maintenance');
+  const freeOn = (r, v) => (v.date && v.out && v.out > v.date ? freeUnitsFor(db, r, v.date, v.out).length : 0);
   const book = q => sm({
     title: 'Book ' + q.name,
     note: adm
       ? 'Creates the stay and its bill right away (approved), and marks this inquiry answered. Employees see the new arrival.'
       : 'Sends a booking request to the admin and marks this inquiry answered. Once approved, the stay appears in Allocation.',
+    wide: true,
+    cols: ['Guest', 'Stay'],
     fields: [
-      { k: 'name', l: 'Guest name', auto: 'off' },
-      { k: 'contact', l: 'Phone or email' },
-      { k: 'room', l: 'Room', t: 'select', o: bookable.map(r => [r.id, r.name + ' (' + r.free + ' free · ' + money(r.rate) + '/night)']) },
-      { k: 'beds', l: 'Beds', t: 'number', min: 1, max: 26, step: 1 },
-      { k: 'date', l: 'Check-in', t: 'date', min: today() },
-      { k: 'out', l: 'Check-out', t: 'date', min: addDays(today(), 1) },
-      { k: 'note', l: adm ? 'Note (optional)' : 'Note for the admin (optional)', t: 'textarea', opt: 1 },
+      { k: 'name', l: 'Guest name', auto: 'off', side: 'L' },
+      { k: 'contact', l: 'Phone or email', side: 'L' },
+      { k: 'room', l: 'Room', t: 'select', o: v => bookable.map(r => { const f = freeOn(r, v); return [r.id, r.name + ' (' + (f ? f + ' free on these dates' : 'fully booked on these dates') + ' · ' + money(r.rate) + '/night)']; }), side: 'R' },
+      { k: 'date', l: 'Check-in', t: 'date', min: today(), side: 'R', row: 'dates' },
+      { k: 'out', l: 'Check-out', t: 'date', min: addDays(today(), 1), side: 'R', row: 'dates' },
+      { k: 'beds', l: 'Units', t: 'number', min: 1, max: 26, step: 1, help: 'One unit per person.', side: 'R' },
+      { k: 'note', l: adm ? 'Note (optional)' : 'Note for the admin (optional)', t: 'textarea', opt: 1, rows: 3, side: 'L' },
     ],
     init: { name: q.name, contact: q.contact, beds: 1, date: today(), out: addDays(today(), 1),
       note: 'From a guest inquiry: ' + (q.msg.length > 120 ? q.msg.slice(0, 120) + '…' : q.msg) },
     extra: v => {
       const rm = bookable.find(r => r.id === v.room);
       const ok = v.date && v.out && v.out > v.date;
-      if (!bookable.length) return html`<p className="hint" style=${{ color: 'var(--bad)' }}>No room has a free bed right now.</p>`;
+      if (!bookable.length) return html`<p className="hint" style=${{ color: 'var(--bad)' }}>Every room is under maintenance right now.</p>`;
       if (!rm || !ok) return html`<p className="hint" style=${{ marginTop: -4 }}>${ok ? 'Choose a room to see the estimate.' : 'Check-out must be after check-in.'}</p>`;
       const n = Math.max(1, Math.floor(+v.beds || 1));
       return html`<div className="card" style=${{ background: 'var(--pri2)', borderColor: 'transparent', marginBottom: 12 }}>
         <div className="row" style=${{ justifyContent: 'space-between' }}><span style=${{ color: 'var(--mut)', fontSize: 13 }}>Estimated bill</span>
           <b className="mono">${money(stayAmount(rm, v.date, v.out) * n)}</b></div>
-        <div className="hint">${nights(v.date, v.out)} night(s) in ${rm.name}${n > 1 ? ' × ' + n + ' beds' : ''}</div>
-        ${n > Number(rm.free) && html`<div style=${{ color: 'var(--bad)', fontSize: 13 }}>Only ${rm.free} bed(s) free in this room.</div>`}
+        <div className="hint">${nights(v.date, v.out)} night(s) in ${rm.name}${n > 1 ? ' × ' + n + ' units' : ''}</div>
+        ${n > freeOn(rm, v) && html`<div style=${{ color: 'var(--bad)', fontSize: 13 }}>${freeOn(rm, v) ? 'Only ' + freeOn(rm, v) + ' unit(s) free in this room on these dates.' : 'This room is fully booked on these dates.'}</div>`}
       </div>`;
     },
     cta: adm ? 'Book now' : 'Send to admin',
     onSave: async v => {
       if (!(v.out > v.date)) return c.say('Check-out must be after check-in');
+      const rm = bookable.find(r => r.id === v.room);
+      if (rm && freeOn(rm, v) < Math.max(1, Math.floor(+v.beds || 1))) return c.say(rm.name + ' does not have enough units free on all of those nights');
       const body = { inq: q.id, name: String(v.name || '').trim(), contact: String(v.contact || '').trim(), room: v.room,
         beds: String(Math.max(1, Math.floor(+v.beds || 1))), date: v.date, out: v.out, note: String(v.note || '').trim() };
       const r = await act(c, 'POST', '/res', body, adm ? 'Booked · the stay is in Allocation' : 'Booking request sent · the admin is notified');
@@ -135,12 +141,12 @@ export default function Inquiries(c) {
   // ----- list item -----
   const Item = (q, i) => {
     const rude = RUDE.test(q.msg);
-    const age = ageDays(q.date);
+    const late = tab === 'Waiting' && isLate(db, 'inq', q.id);
     return html`<li key=${q.id} className=${pg.node && !pg.on(i) ? 'pg-off' : undefined}>
       <button type="button" className=${'ib-item' + (!q.ans_by && !q.spam ? ' unread' : '')} aria-current=${cur && cur.id === q.id ? 'true' : undefined}
         onClick=${() => setSelId(q.id)}>
         <span className="ib-top"><strong>${q.name}</strong>
-          <span className=${'ib-age' + (tab === 'Waiting' && age >= 2 ? ' late' : '')}>${tab === 'Waiting' ? ageLabel(q.date) : fmtD(q.date)}</span></span>
+          <span className=${'ib-age' + (late ? ' late' : '')} title=${late ? 'No answer after ' + limitsOf(db).inqHours + ' h' : undefined}>${late ? 'Overdue · ' : ''}${tab === 'Waiting' ? ageLabel(q.date) : fmtD(q.date)}</span></span>
         <span className="ib-snip">${q.topic && html`<span className="inq-topic">${q.topic}</span>`}${q.msg}</span>
         ${(q.claim_by || q.ans_by || q.res || rude) && html`<span className="ib-tags">
           ${q.claim_by && html`<span className="ib-tag inf"><${Ic} n="pen" s=${12}/>${q.claim_id === me ? 'You are replying' : q.claim_by + ' is replying'}</span>`}
@@ -169,7 +175,7 @@ export default function Inquiries(c) {
           <span className="ib-av" aria-hidden="true">${String(q.name || '?').trim().charAt(0).toUpperCase()}</span>
           <div><h2>${q.name}</h2><div className="hint">${q.contact}</div></div>
         </div>
-        <div className="ib-when">${fmtD(q.date)}${waiting && html`<span className=${'ib-age' + (ageDays(q.date) >= 2 ? ' late' : '')}> · waiting ${ageLabel(q.date)}</span>`}</div>
+        <div className="ib-when">${fmtD(q.date)}${waiting && html`<span className=${'ib-age' + (isLate(db, 'inq', q.id) ? ' late' : '')}> · ${isLate(db, 'inq', q.id) ? 'overdue, ' : ''}waiting ${ageLabel(q.date)}</span>`}</div>
       </header>
 
       <div className="ib-thread">

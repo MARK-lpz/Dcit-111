@@ -48,8 +48,8 @@ export default function Tenants(c) {
       last: done[0] || null,
       bal: bills.filter(b => b.status === 'Unpaid').reduce((s, b) => s + Number(b.amt), 0),
       paid: bills.filter(b => b.status === 'Paid').reduce((s, b) => s + Number(b.amt), 0),
-      visits: stays.filter(a => a.status !== 'Cancelled').length,
-      nightsTotal: stays.filter(a => a.status !== 'Cancelled').reduce((s, a) => s + nights(a.in, a.out), 0),
+      visits: stays.filter(a => a.status !== 'Cancelled' && a.status !== 'No-show').length,
+      nightsTotal: stays.filter(a => a.status !== 'Cancelled' && a.status !== 'No-show').reduce((s, a) => s + nights(a.in, a.out), 0),
     };
   };
   const all = db.tenants.map(info).sort((a, b) => a.t.name.localeCompare(b.t.name));
@@ -78,9 +78,10 @@ export default function Tenants(c) {
       if (!t && r.id) { setTab('all'); setQ(''); setSelId(r.id); }
     }
   };
-  const add = () => sm({ title: 'Add tenant', note: 'A guest profile for the front desk. Stays and bills are added from Allocation.', fields: FIELDS, cta: 'Add tenant', onSave: v => save(v) });
+  const add = () => sm({ title: 'Add tenant', note: 'A guest profile for the front desk. Stays and bills are added from Allocation.', wide: 'md', fields: FIELDS, cta: 'Add tenant', onSave: v => save(v) });
   const edit = t => sm({
     title: 'Edit ' + t.name,
+    wide: 'md',
     fields: FIELDS,
     init: { name: t.name, phone: t.phone, country: t.country, email: t.email },
     note: 'A new name is copied to this tenant’s stays and bills.',

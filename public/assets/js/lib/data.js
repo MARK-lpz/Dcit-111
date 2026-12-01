@@ -51,6 +51,38 @@ export const unitPlace = (db, roomId, bed) => (bed ? unitOf(db, roomId, bed) + '
 
 export const tenantName = (db, tid) => (tid && ((db.tenants || []).find(t => t.id === tid) || {}).name) || '';
 
+// ----- Double-booking rules (same as the server) -----
+// A unit holds one stay per night. Two stays clash when they share a night: a.in < b.out && b.in < a.out
+// (the check-out day is free for the next guest). Reserved and Checked In stays hold their unit; a guest still
+// checked in after the planned check-out keeps it until checked out.
+export const holdSpan = (a, t = ymd(new Date())) => {
+  let s = a.in, e = a.out;
+  if (a.status === 'Checked In') { if (e < t) e = addDays(t, 1); if (s > t) s = t; } // past check-out: still in tonight
+  return [s, e];
+};
+export const holdsNights = (a, inD, outD) => {
+  if (!activeStay(a)) return false;
+  const [s, e] = holdSpan(a);
+  return s < outD && inD < e;
+};
+const unitLetters = r => Array.from({ length: Math.min(26, Number((r && r.beds) || 0)) }, (_, i) => String.fromCharCode(65 + i));
+// Unit letters of a room free on every night of [inD, outD).
+export const freeUnitsFor = (db, r, inD, outD, skip = '') => {
+  if (!r || !inD || !outD || outD <= inD) return [];
+  const used = new Set(db.allocs.filter(a => a.room === r.id && a.id !== skip && holdsNights(a, inD, outD)).map(a => String(a.bed)));
+  return unitLetters(r).filter(l => !used.has(l));
+};
+// An active stay of this tenant that shares a night with [inD, outD), or undefined.
+export const guestClashFor = (db, tid, inD, outD) => (tid ? db.allocs.find(a => a.tid === tid && holdsNights(a, inD, outD)) : undefined);
+// The tenant an approved reservation would be booked under (same rule as the server: same name AND same phone or email).
+export const resTenant = (db, r) => {
+  const key = c => { const x = String(c || '').trim().toLowerCase(); if (x.includes('@')) return x; const d = x.replace(/\D+/g, ''); return d.length > 10 ? d.slice(-10) : d; };
+  const k = key(r.contact);
+  if (!k) return undefined;
+  return (db.tenants || []).find(t => String(t.name).trim().toLowerCase() === String(r.name).trim().toLowerCase()
+    && (key(t.email) === k || key(t.phone) === k));
+};
+
 export const freeBeds = (db, r) =>
   r.free !== undefined ? r.free : r.beds - db.allocs.filter(a => a.room === r.id && activeStay(a)).length;
 
@@ -133,4 +165,37 @@ export const periodRange = (key, from, to) => {
   let b = to || a;
   if (b < a) [a, b] = [b, a];
   return [a, b];
+};
+
+// ----- Limits & alerts (Settings › Limits & alerts; the server keeps and checks the same numbers) -----
+// key: [default, least, most, label, unit, help]
+export const LIMITS = {
+  ahead: [180, 1, 365, 'How far ahead', 'days', 'Guests on the website can pick a move-in date up to this many days from today.'],
+  maxNights: [365, 1, 730, 'Longest stay', 'nights', 'The most nights one stay can be, on the website and at the desk.'],
+  units: [4, 1, 26, 'Units per request', 'units', 'The most units one guest can ask for in one website request.'],
+  waiting: [2, 1, 10, 'Waiting requests per guest', 'requests', 'How many requests one guest (same phone or email) can have waiting at once.'],
+  resHours: [24, 1, 168, 'Request not decided', 'hours', 'A reservation or walk-in request still waiting for a decision after this long.'],
+  billDays: [3, 1, 60, 'Bill unpaid', 'days', 'An unpaid bill this many days after its date.'],
+  maintDays: [2, 1, 30, 'Repair not fixed', 'days', 'A maintenance report still not fixed this many days after it was made.'],
+  inqHours: [24, 1, 168, 'Inquiry unanswered', 'hours', 'A guest inquiry with no answer after this long.'],
+  almostFull: [2, 0, 50, 'Almost full warning', 'units', 'Warn on the dashboard and in Allocation when the free units tonight drop to this or fewer. 0 turns it off.'],
+  noShowHours: [24, 1, 168, 'Mark no-show after', 'hours', 'Counted from the check-in time on the check-in date. A reserved guest who has not checked in by then is marked No-show by itself: the unit is freed and the unpaid stay bill removed. "Arriving late" on a reservation moves this later.'],
+  lockTries: [5, 3, 10, 'Wrong passwords before lock', 'tries', 'A staff account locks after this many wrong passwords in a row.'],
+  lockMinutes: [15, 1, 120, 'Lock time', 'minutes', 'How long a locked account stays locked. The admin can unlock it sooner in User Management.'],
+};
+// The thresholds in use (from the server; the defaults while they are not loaded).
+export const limitsOf = db => {
+  const raw = (db && (db.limits || (db.settings && db.settings.limits))) || {};
+  const out = {};
+  Object.entries(LIMITS).forEach(([k, [def, lo, hi]]) => { const v = Number(raw[k]); out[k] = Number.isInteger(v) && v >= lo && v <= hi ? v : def; });
+  return out;
+};
+// True when the server flagged this item as past its alert threshold (col: res | bills | maint | inq).
+export const isLate = (db, col, id) => !!(db && db.late && (db.late[col] || []).includes(id));
+// Free units tonight in rooms that are open, and the number to warn about when the inn is almost full (null = fine).
+export const freeTonight = db => db.rooms.filter(r => r.status !== 'Maintenance').reduce((n, r) => n + Math.max(0, Number(r.free) || 0), 0);
+export const almostFull = db => {
+  const L = limitsOf(db);
+  const f = freeTonight(db);
+  return L.almostFull > 0 && f <= L.almostFull ? f : null;
 };

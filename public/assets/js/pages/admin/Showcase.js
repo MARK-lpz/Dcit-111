@@ -78,13 +78,15 @@ export default function Showcase(c) {
     sm({
       title: 'Edit About us',
       note: 'Leave a field empty to show the standard wording. A blank line in the story starts a new paragraph.',
+      wide: true,
+      cols: ['About us', 'Highlights'],
       fields: [
-        { k: 'title', l: 'Title', opt: 1, ph: 'Your home in the city' },
-        { k: 'text', l: 'Our story', t: 'textarea', opt: 1, ph: 'Who you are, what guests can expect, what makes the place special.' },
-        { k: 'address', l: 'Address', opt: 1, ph: 'Street, barangay, city', help: 'Shown with a link to Google Maps.' },
+        { k: 'title', l: 'Title', opt: 1, ph: 'Your home in the city', side: 'L' },
+        { k: 'text', l: 'Our story', t: 'textarea', opt: 1, rows: 9, side: 'L', ph: 'Who you are, what guests can expect, what makes the place special.' },
+        { k: 'address', l: 'Address', opt: 1, ph: 'Street, barangay, city', help: 'Shown with a link to Google Maps.', side: 'L' },
         ...[0, 1, 2, 3].flatMap(k => [
-          { k: 't' + k, l: 'Highlight ' + (k + 1), opt: 1, ph: ['Clean, quiet rooms', 'Fair prices', 'Easy reservation', 'Friendly front desk'][k] },
-          { k: 'd' + k, l: 'Highlight ' + (k + 1) + ' text', opt: 1 },
+          { k: 't' + k, l: 'Highlight ' + (k + 1), opt: 1, side: 'R', row: 'h' + k, ph: ['Clean, quiet rooms', 'Fair prices', 'Easy reservation', 'Friendly front desk'][k] },
+          { k: 'd' + k, l: 'Its text', opt: 1, side: 'R', row: 'h' + k },
         ]),
       ],
       init,

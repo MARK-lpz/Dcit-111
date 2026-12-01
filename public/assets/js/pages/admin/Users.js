@@ -5,6 +5,7 @@ import { html, useState, useEffect } from '../../lib/react.js';
 import { Badge, Ic, Page, Btn, useModal, usePage, Avatar, ask } from '../../components/index.js';
 import { cap, pwOk, userOk, relTime, fmtDT, fmtD, parseT, ymd } from '../../lib/format.js';
 import { act } from '../../lib/api.js';
+import { limitsOf } from '../../lib/data.js';
 
 const FIELDS = [
   { k: 'name', l: 'Full name' },
@@ -73,6 +74,7 @@ export default function Users(c) {
   const add = () => sm({
     title: 'Add staff account',
     note: 'Only staff have accounts. Guests reserve on the public guest page without one. Give the new person their username and password; they can change the password under Profile.',
+    wide: 'md',
     fields: [...FIELDS, PW],
     init: { role: 'employee' },
     cta: 'Create account',
@@ -84,6 +86,7 @@ export default function Users(c) {
   const edit = u => sm({
     title: 'Edit ' + u.name,
     note: u.id === user.id ? 'This is your own account. You cannot change your own role here.' : 'Changing the role changes what this person can open the next time the page refreshes.',
+    wide: 'md',
     fields: u.id === user.id ? FIELDS.filter(f => f.k !== 'role') : FIELDS,
     init: u,
     onSave: v => {
@@ -161,7 +164,7 @@ export default function Users(c) {
       </ul>
       <div className=${'uc-state ' + st}>
         ${st === 'active' && html`<span><i aria-hidden="true"></i><b>Active</b> · ${legacy ? 'kept for its old records' : 'can sign in'}</span>`}
-        ${st === 'locked' && html`<span><b>Locked</b> after 5 wrong passwords. Opens by itself at ${clock(u.lock)}, or unlock it now.</span>
+        ${st === 'locked' && html`<span><b>Locked</b> after ${limitsOf(db).lockTries} wrong passwords. Opens by itself at ${clock(u.lock)}, or unlock it now.</span>
           <${Btn} onClick=${() => unlock(u)}>Unlock now<//>`}
         ${st === 'disabled' && html`<span><b>Disabled</b> · cannot sign in until you enable it.</span>
           <${Btn} onClick=${() => toggle(u)}>Enable<//>`}
@@ -181,7 +184,7 @@ export default function Users(c) {
       </label>
       <${Btn} onClick=${add}><${Ic} n="plus" s=${16}/> Add staff account<//>
       <p className="hint uc-help"><b>Admins</b> can do everything. <b>Employees</b> run the front desk: check-ins, check-outs and payments. Their walk-in bookings and extra charges come to you for approval.
-        Accounts lock for 15 minutes after 5 wrong passwords.</p>
+        Accounts lock for ${limitsOf(db).lockMinutes} minutes after ${limitsOf(db).lockTries} wrong passwords (Settings › Limits & alerts).</p>
     </div>
     ${rows.length
       ? html`<div className="uc-grid">${rows.map(Card)}</div>${pg.node && html`<div className="card uc-pager">${pg.node}</div>`}`

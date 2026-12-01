@@ -416,6 +416,7 @@ a.lnk, a.btn { text-decoration: none }
 .bk-dates label { margin: 0 }
 .bk-arrow { padding-bottom: 12px; color: var(--mut) }
 .bk-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0 16px }
+.bk-limits { margin: -6px 0 14px }
 .bk-quick button { padding: 6px 12px; border-radius: 99px; border: 1px solid var(--bd); background: var(--card); color: var(--fg); font: inherit; font-size: 13px; cursor: pointer }
 .bk-quick button[aria-pressed=true] { border-color: var(--pri); background: var(--pri2); color: var(--pri); font-weight: 600 }
 .bk-quick .hint { margin-left: 4px }

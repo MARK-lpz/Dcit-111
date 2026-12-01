@@ -1,4 +1,5 @@
 // Employee (front desk) sidebar: its modules in menu order (page id, label, icon, page component).
+// Reports are for the admin only.
 import Dashboard from '../shared/Dashboard.js';
 import Rooms from '../shared/Rooms.js';
 import Allocation from '../shared/Allocation.js';
@@ -8,7 +9,6 @@ import Billing from '../shared/Billing.js';
 import Maintenance from '../shared/Maintenance.js';
 import Announcements from '../shared/Announcements.js';
 import Inquiries from '../shared/Inquiries.js';
-import Reports from '../shared/Reports.js';
 
 export default [
   { id: 'dashboard', label: 'Dashboard', icon: 'home', page: Dashboard },
@@ -20,5 +20,4 @@ export default [
   { id: 'maint', label: 'Maintenance Requests', icon: 'tool', page: Maintenance },
   { id: 'ann', label: 'Announcements', icon: 'mega', page: Announcements },
   { id: 'inq', label: 'Guest Inquiries', icon: 'msg', page: Inquiries },
-  { id: 'reports', label: 'Reports', icon: 'chart', page: Reports },
 ];

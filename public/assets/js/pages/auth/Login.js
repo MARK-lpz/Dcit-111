@@ -1,23 +1,15 @@
-// Staff sign-in screen (admin and employee) and the "Forgot Password?" request to the administrator.
+// Staff sign-in screen (admin and employee) and the "Forgot password?" request to the administrator.
+// Layout: one centred column: the inn's name and "Staff portal" on top, a thin line, then the form.
+// Nothing else on the page.
 import { html, useState, useEffect, useRef } from '../../lib/react.js';
 import { Ic } from '../../components/index.js';
 import { api } from '../../lib/api.js';
 
-const FEATURES = [
-  ['key', 'Allocation, check-in and check-out'],
-  ['card', 'Billing, payments and reports'],
-  ['bell', 'Live notices between admin and front desk'],
-];
-
-// Uppercase label above an input with a leading icon; `end` is an optional button inside the right edge.
-function Field({ id, label, icon, end, children }) {
+// A label above an input; `end` is an optional button inside the input's right edge.
+function Field({ id, label, end, children }) {
   return html`<div className="af">
     <label className="af-l" htmlFor=${id}>${label}</label>
-    <div className=${'af-in' + (end ? ' has-end' : '')}>
-      <span className="af-ic"><${Ic} n=${icon}/></span>
-      ${children}
-      ${end}
-    </div>
+    <div className=${'af-in' + (end ? ' has-end' : '')}>${children}${end}</div>
   </div>`;
 }
 
@@ -92,72 +84,56 @@ export default function Login({ onLogin, note }) {
   let panel;
   if (mode === 'forgot') {
     panel = html`<form className="auth-form" onSubmit=${send} noValidate>
-      <h1>Forgot password?</h1>
-      <p className="auth-sub">Enter your username or email. The administrator gets your request and resets your password.</p>
-      <${Field} id="fp-user" label="Username or email" icon="user">
+      <h1>Reset password</h1>
+      <p className="auth-sub">The admin gets your request and gives you a new password.</p>
+      <${Field} id="fp-user" label="Username or email">
         <input id="fp-user" ref=${whoRef} type="text" required autoComplete="username" autoCapitalize="off" autoCorrect="off"
-          spellCheck=${false} maxLength="120" placeholder="Enter your username or email" value=${who}
+          spellCheck=${false} maxLength="120" value=${who}
           aria-invalid=${err ? true : undefined} aria-describedby="fp-err" onChange=${e => setWho(e.target.value)}/>
       <//>
       <p className="auth-err" id="fp-err" role="alert">${err}</p>
-      <button className="auth-btn" disabled=${busy}>
-        <span>${busy ? 'Sending…' : 'Send request'}</span>${!busy && html`<${Ic} n="arrow"/>`}
-      </button>
-      <button type="button" className="auth-ghost" onClick=${back}>Cancel</button>
+      <button className="auth-btn" disabled=${busy}>${busy ? 'Sending…' : 'Send request'}</button>
+      <p className="auth-foot"><button type="button" className="af-link" onClick=${back}>Back to sign in</button></p>
     </form>`;
   } else if (mode === 'sent') {
     panel = html`<div className="auth-form">
       <h1 ref=${sentRef} tabIndex="-1">Request sent</h1>
-      <p className="auth-ok" role="status"><${Ic} n="check"/>
-        <span>Request sent. The administrator will reset your password and give you the new one.</span></p>
-      <button type="button" className="auth-btn" onClick=${back}><span>Back to login</span></button>
+      <p className="auth-sub" role="status">The admin will reset your password and give you the new one.</p>
+      <button type="button" className="auth-btn" onClick=${back}>Back to sign in</button>
     </div>`;
   } else {
     const eye = html`<button type="button" className="af-eye" aria-label="Show password" aria-pressed=${show}
       title=${show ? 'Hide password' : 'Show password'} onClick=${() => setShow(!show)}>
-      <${Ic} n=${show ? 'eyeOff' : 'eye'}/>
+      <${Ic} n=${show ? 'eyeOff' : 'eye'} s=${18}/>
     </button>`;
     panel = html`<form className="auth-form" onSubmit=${signIn}>
-      <h1>Welcome back</h1>
-      <p className="auth-sub">Sign in with your staff account.</p>
-      ${note && html`<p className="auth-note" role="status"><${Ic} n="bell" s=${16}/>${note}</p>`}
+      <h1>Staff sign in</h1>
+      <p className="auth-sub">Use the account your admin gave you.</p>
+      ${note && html`<p className="auth-note" role="status">${note}</p>`}
 
-      <${Field} id="li-user" label="Username" icon="user">
+      <${Field} id="li-user" label="Username">
         <input id="li-user" ref=${userRef} type="text" name="username" required autoComplete="username" autoCapitalize="off"
-          autoCorrect="off" spellCheck=${false} maxLength="120" placeholder="Enter your Username"
+          autoCorrect="off" spellCheck=${false} maxLength="120"
           aria-describedby="li-err" value=${login} onChange=${e => setLogin(e.target.value)}/>
       <//>
-      <${Field} id="li-pw" label="Password" icon="lock" end=${eye}>
+      <${Field} id="li-pw" label="Password" end=${eye}>
         <input id="li-pw" type=${show ? 'text' : 'password'} name="password" required autoComplete="current-password"
-          placeholder="Enter your password" aria-describedby="li-err" value=${pw} onChange=${e => setPw(e.target.value)}/>
+          aria-describedby="li-err" value=${pw} onChange=${e => setPw(e.target.value)}/>
       <//>
-      <div className="af-row">
-        <button type="button" className="af-link" onClick=${openForgot}>Forgot Password?</button>
-      </div>
 
       <p className="auth-err" id="li-err" role="alert">${err}</p>
-      <button className="auth-btn" disabled=${busy}>
-        <span>${busy ? 'Signing in…' : 'Login'}</span>${!busy && html`<${Ic} n="arrow"/>`}
-      </button>
+      <button className="auth-btn" disabled=${busy}>${busy ? 'Signing in…' : 'Sign in'}</button>
+      <p className="auth-foot"><button type="button" className="af-link" onClick=${openForgot}>Forgot password?</button></p>
     </form>`;
   }
 
-  return html`<div className="auth">
-    <aside className="auth-brand">
-      <div className="logo">TULUYAN <b>INN</b><small>HOTEL MANAGEMENT SYSTEM</small></div>
-      <div>
-        <h2>${hotel}<br/><span>staff portal</span></h2>
-        <p>For the admin and front-desk employees. Each account only sees the tools its role allows.</p>
-        <ul>${FEATURES.map(([icon, text]) => html`<li key=${icon}><span><${Ic} n=${icon} s=${18}/></span>${text}</li>`)}</ul>
-      </div>
-      <p className="auth-legal">Authorised staff only.</p>
-    </aside>
-
-    <main className="auth-main">
-      <div className="auth-box">
-        <div className="logo auth-mlogo">TULUYAN <b>INN</b><small>STAFF PORTAL</small></div>
-        ${panel}
-      </div>
-    </main>
-  </div>`;
+  return html`<main className="auth">
+    <div className="auth-col">
+      <header className="auth-top">
+        <div className="auth-mark">${hotel}</div>
+        <p className="auth-tag">Staff portal</p>
+      </header>
+      ${panel}
+    </div>
+  </main>`;
 }

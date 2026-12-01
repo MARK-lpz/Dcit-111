@@ -33,12 +33,12 @@ export default function Announcements(c) {
 
   const fields = [
     { k: 'title', l: 'Title' },
-    { k: 'body', l: 'Message', t: 'textarea' },
     { k: 'aud', l: 'Audience', t: 'select', o: AUD, help: 'Employees always get a bell notification. Posts for everyone or guests also show on the public guest page.' },
+    { k: 'body', l: 'Message', t: 'textarea', rows: 8 },
   ];
   const clean = v => ({ title: String(v.title || '').trim(), body: String(v.body || '').trim(), aud: v.aud || 'All' });
   const post = () => sm({
-    title: 'New announcement', fields, init: { aud: 'All' }, cta: 'Post',
+    title: 'New announcement', wide: 'md', fields, init: { aud: 'All' }, cta: 'Post',
     onSave: async v => {
       const body = clean(v);
       const r = await act(c, 'POST', '/ann', body, 'Announcement posted · employees notified' + (body.aud === 'Staff' ? '' : ' · shown on the guest page'));
@@ -46,7 +46,7 @@ export default function Announcements(c) {
     },
   });
   const edit = a => sm({
-    title: 'Edit announcement', fields, init: { title: a.title, body: a.body, aud: a.aud || 'All' }, cta: 'Save',
+    title: 'Edit announcement', wide: 'md', fields, init: { title: a.title, body: a.body, aud: a.aud || 'All' }, cta: 'Save',
     onSave: async v => { if (await act(c, 'PUT', '/ann/' + a.id, clean(v), 'Announcement updated · employees notified')) sm(null); },
   });
   const pin = a => {

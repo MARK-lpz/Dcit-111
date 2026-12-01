@@ -141,7 +141,7 @@ export function RoomCards({ c, pick, report }) {
   const { db } = c;
   const t = today();
   const nightsAhead = Array.from({ length: 7 }, (_, i) => addDays(t, i));
-  const stays = db.allocs.filter(a => a.status !== 'Cancelled');
+  const stays = db.allocs.filter(a => a.status !== 'Cancelled' && a.status !== 'No-show');
   const counts = { in: 0, leaving: 0, late: 0, arriving: 0, free: 0 };
   const rooms = db.rooms.map(r => ({ r, beds: letters(r.beds).map(b => { const x = bedToday(db, r, b, t); counts[x.st]++; return { b, ...x }; }) }));
   const open = d => () => { c.setSel({ calendar: d }); c.go('calendar'); };
@@ -212,7 +212,7 @@ export function StayCalendar({ c, pick, initial }) {
   const [q, setQ] = useState('');
   const days = Array.from({ length: span }, (_, i) => addDays(start, i));
   const endEx = addDays(start, span);
-  const stays = db.allocs.filter(a => a.status !== 'Cancelled');
+  const stays = db.allocs.filter(a => a.status !== 'Cancelled' && a.status !== 'No-show');
   const rooms = db.rooms.filter(r => !roomF || r.id === roomF);
   const needle = q.trim().toLowerCase();
   const hit = a => !needle || who(db, a).toLowerCase().includes(needle);

@@ -43,11 +43,12 @@ export function reportIssue(c, sm, preset = {}) {
   sm({
     title: 'Report an issue',
     note: adm ? 'Employees get a bell with the details.' : 'The admin gets a bell with the details and fixes it or assigns it.',
+    wide: 'md',
     fields: [
-      { k: 'type', l: 'Category', t: 'select', o: ISSUE_TYPES.map(x => [x, x]), ph: 'Select a category…' },
-      { k: 'room', l: 'Room', t: 'select', o: db.rooms.map(r => [r.id, r.name + (r.status === 'Maintenance' ? ' (out of service)' : '')]) },
-      { k: 'bed', l: 'Unit (optional)', t: 'select', opt: true, ph: 'The whole room', o: v => bedsOf(room(v.room)).map(b => [b, unitCode(room(v.room), b)]), dis: v => !v.room },
-      { k: 'issue', l: 'Description', t: 'textarea', ph: 'What is wrong? e.g. faucet keeps dripping, the bunk ladder is loose, no power in the outlet by the window' },
+      { k: 'type', l: 'Category', t: 'select', o: ISSUE_TYPES.map(x => [x, x]), ph: 'Select a category…', side: 'L' },
+      { k: 'room', l: 'Room', t: 'select', o: db.rooms.map(r => [r.id, r.name + (r.status === 'Maintenance' ? ' (out of service)' : '')]), side: 'L' },
+      { k: 'bed', l: 'Unit (optional)', t: 'select', opt: true, ph: 'The whole room', o: v => bedsOf(room(v.room)).map(b => [b, unitCode(room(v.room), b)]), dis: v => !v.room, side: 'L' },
+      { k: 'issue', l: 'Description', t: 'textarea', rows: 8, side: 'R', ph: 'What is wrong? e.g. faucet keeps dripping, the bunk ladder is loose, no power in the outlet by the window' },
     ],
     init: { type: preset.type || '', room: preset.room || '', bed: preset.bed || '' },
     cta: 'Send report',

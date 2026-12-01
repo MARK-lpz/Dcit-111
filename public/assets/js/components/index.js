@@ -15,3 +15,4 @@ export { THEMES, Appearance } from './Appearance.js';
 export { Guard } from './layout/Guard.js';
 export { Bell } from './layout/Bell.js';
 export { UserMenu } from './layout/UserMenu.js';
+export { Splash } from './layout/Splash.js';

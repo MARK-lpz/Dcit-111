@@ -47,6 +47,23 @@ select.inl { width: auto; margin: 0; min-height: 36px; padding: 4px 8px }
 .modal { background: var(--card); border-radius: 16px; padding: 20px; width: 100%; max-width: 440px; max-height: 90vh; overflow: auto; box-shadow: var(--shadow) }
 .modal:focus { outline: none }
 .modal h2 { margin: 0 0 14px }
+/* Text boxes in a form get room to write in. */
+.modal textarea:not([rows]) { min-height: 110px }
+/* Wide forms (Form wide): two columns side by side, or a two-column grid; short fields can share a line (.mf-row). */
+.modal.wide { max-width: 860px; padding: 24px 28px }
+.modal.wide.md { max-width: 680px }
+.mf-cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 28px }
+.mf-sec { margin: 0 0 12px; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--mut) }
+.mf-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 20px }
+.mf-grid > .mf-full { grid-column: 1 / -1 }
+.mf-row { display: grid; gap: 0 12px; align-items: start }
+.modal.wide textarea:not([rows]) { min-height: 130px }
+.modal.wide .checks-g { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+@media (max-width: 760px) {
+  .mf-cols, .mf-grid { grid-template-columns: minmax(0, 1fr) }
+  .modal.wide .checks-g { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+@media (max-width: 480px) { .mf-row { grid-template-columns: minmax(0, 1fr) !important } }
 .tabs { display: flex; gap: 6px; margin-bottom: 14px; flex-wrap: wrap }
 .tabs button { min-height: 40px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--bd); background: var(--card); cursor: pointer }
 .tabs button[aria-pressed=true] { background: var(--pri); color: var(--onpri); border-color: var(--pri) }

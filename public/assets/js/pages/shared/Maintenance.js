@@ -6,7 +6,7 @@
 import { html, useState, useEffect } from '../../lib/react.js';
 import { Ic, Page, Btn, Form, useModal, usePage, ask } from '../../components/index.js';
 import { fmtD, fmtDT, relTime, today } from '../../lib/format.js';
-import { roomName, unitCode } from '../../lib/data.js';
+import { roomName, unitCode, isLate, limitsOf } from '../../lib/data.js';
 import { act } from '../../lib/api.js';
 import { reportIssue, ISSUE_TYPES, ISSUE_ICON, MIN_ISSUE, issueType, bedsOf, whereOf } from './ReportIssue.js';
 
@@ -60,11 +60,12 @@ export default function Maintenance(c) {
 
   const edit = m => sm({
     title: 'Edit report',
+    wide: 'md',
     fields: [
-      { k: 'type', l: 'Category', t: 'select', o: ISSUE_TYPES.map(x => [x, x]) },
-      { k: 'room', l: 'Room', t: 'select', o: roomOpts },
-      { k: 'bed', l: 'Unit (optional)', t: 'select', opt: true, ph: 'The whole room', o: v => bedsOf(room(v.room)).map(b => [b, unitCode(room(v.room), b)]), dis: v => !v.room },
-      { k: 'issue', l: 'Description', t: 'textarea' },
+      { k: 'type', l: 'Category', t: 'select', o: ISSUE_TYPES.map(x => [x, x]), side: 'L' },
+      { k: 'room', l: 'Room', t: 'select', o: roomOpts, side: 'L' },
+      { k: 'bed', l: 'Unit (optional)', t: 'select', opt: true, ph: 'The whole room', o: v => bedsOf(room(v.room)).map(b => [b, unitCode(room(v.room), b)]), dis: v => !v.room, side: 'L' },
+      { k: 'issue', l: 'Description', t: 'textarea', rows: 8, side: 'R' },
     ],
     init: { type: issueType(m), room: m.room, bed: m.bed || '', issue: m.issue },
     onSave: async v => {
@@ -121,7 +122,7 @@ export default function Maintenance(c) {
     onSave: () => { sm(null); act(c, 'DELETE', '/maint/' + m.id, undefined, 'Report deleted'); },
   });
 
-  // Issue Details, built from the current data on every render (so the 20 s refresh keeps it up to date).
+  // Issue Details, built from the current data on every render (so the automatic refresh keeps it up to date).
   const det = detId ? db.maint.find(x => x.id === detId) : null;
   useEffect(() => { if (detId && !det) { setDetId(''); c.say('That report was deleted'); } }, [detId, !!det]);
   const Details = m => {
@@ -189,6 +190,7 @@ export default function Maintenance(c) {
       <header className="mt-top">
         <strong>${whereOf(db, m)}</strong>
         ${isClosed && html`<span className="mt-closed" title="No bookings or check-ins until its last repair is fixed">Room closed</span>`}
+        ${m.status !== 'Resolved' && isLate(db, 'maint', m.id) && html`<span className="mt-late" title=${'Not fixed after ' + limitsOf(db).maintDays + ' days'}>Overdue</span>`}
         ${adm && html`<button type="button" className="uc-more mt-more" aria-label=${'Actions for this request'} aria-haspopup="menu"
           aria-expanded=${menu === m.id} onClick=${() => setMenu(menu === m.id ? '' : m.id)}><${Ic} n="more" s=${16}/></button>`}
         ${menu === m.id && html`<div className="uc-menu mt-menu" role="menu">

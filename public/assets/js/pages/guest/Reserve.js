@@ -74,7 +74,9 @@ export default function Reserve({ pub, q, go, say, reload }) {
   const s = pub.settings;
   const online = s.online !== false;
   const t = pub.today || today();
-  const max = addDays(t, 365);
+  // Booking limits set by the admin (the server checks them too).
+  const L = { ahead: 180, maxNights: 365, units: 4, ...(s.limits || {}) };
+  const max = addDays(t, L.ahead);
   const rooms = pub.rooms.filter(r => r.bookable);
   const fresh = () => ({
     name: '', contact: '', note: '', beds: 1,
@@ -97,27 +99,28 @@ export default function Reserve({ pub, q, go, say, reload }) {
 
   const room = pub.rooms.find(r => r.id === v.room);
   const roomGone = v.room && !(room && room.bookable);
-  const maxBeds = room && room.bookable ? Math.max(1, Number(room.free || 1)) : 1;
+  const maxBeds = room && room.bookable ? Math.max(1, Math.min(L.units, Number(room.free || 1))) : 1;
   const beds = Math.min(Math.max(1, Number(v.beds) || 1), maxBeds);
   const datesOk = v.date && v.out && v.out > v.date;
   const n = datesOk ? nights(v.date, v.out) : 0;
   const per = room && datesOk ? stayAmount(room, v.date, v.out) : 0;
   const total = per * beds;
 
-  const pickRoom = r => setV(o => ({ ...o, room: r.id, beds: Math.min(Number(o.beds) || 1, Math.max(1, Number(r.free || 1))) }));
+  const pickRoom = r => setV(o => ({ ...o, room: r.id, beds: Math.min(Number(o.beds) || 1, Math.max(1, Math.min(L.units, Number(r.free || 1)))) }));
   const setDate = e => {
     const d = e.target.value;
-    setV(o => ({ ...o, date: d, out: o.out && o.out > d ? o.out : addDays(d, 1) }));
+    setV(o => ({ ...o, date: d, out: o.out && o.out > d && o.out <= addDays(d, L.maxNights) ? o.out : addDays(d, 1) }));
   };
-  const setNights = k => setV(o => ({ ...o, out: addDays(o.date || t, k) }));
+  const setNights = k => setV(o => ({ ...o, out: addDays(o.date || t, Math.min(k, L.maxNights)) }));
   const step = d => setV(o => ({ ...o, beds: Math.min(maxBeds, Math.max(1, beds + d)) }));
 
   const submit = async e => {
     e.preventDefault();
     const body = { name: v.name.trim(), contact: v.contact.trim(), room: v.room, date: v.date, out: v.out, beds, note: v.note.trim() };
     if (!body.room || roomGone) return setErr('Please choose a room.');
-    if (!body.date || body.date < t || body.date > max) return setErr('Choose a move-in date from today up to one year ahead.');
-    if (!datesOk || body.out > addDays(body.date, 365)) return setErr('Choose a check-out date after the move-in date.');
+    if (!body.date || body.date < t || body.date > max) return setErr('Online reservations open up to ' + L.ahead + ' days ahead. Choose a move-in date on or before ' + fmtD(max) + '.');
+    if (!datesOk) return setErr('Choose a check-out date after the move-in date.');
+    if (body.out > addDays(body.date, L.maxNights)) return setErr('A stay can be at most ' + L.maxNights + ' nights. Choose an earlier check-out date.');
     if (body.name.length < 2) return setErr('Enter your full name.');
     if (!contactOk(body.contact)) return setErr('Enter a valid phone number or email.');
     setErr('');
@@ -184,13 +187,14 @@ export default function Reserve({ pub, q, go, say, reload }) {
             </label>
             <span className="bk-arrow" aria-hidden="true"><${Ic} n="arrow"/></span>
             <label>Check-out
-              <input type="date" required min=${v.date ? addDays(v.date, 1) : t} max=${v.date ? addDays(v.date, 365) : max} value=${v.out} onChange=${set('out')}/>
+              <input type="date" required min=${v.date ? addDays(v.date, 1) : t} max=${v.date ? addDays(v.date, L.maxNights) : max} value=${v.out} onChange=${set('out')}/>
             </label>
           </div>
           <div className="bk-quick" role="group" aria-label="Quick stay length">
-            ${QUICK.map(([l, k]) => html`<button key=${k} type="button" aria-pressed=${n === k} onClick=${() => setNights(k)}>${l}</button>`)}
+            ${QUICK.filter(([, k]) => k <= L.maxNights).map(([l, k]) => html`<button key=${k} type="button" aria-pressed=${n === k} onClick=${() => setNights(k)}>${l}</button>`)}
             <span className="hint">${n ? n + ' night' + (n === 1 ? '' : 's') : 'Pick a check-out date'}</span>
           </div>
+          <p className="hint bk-limits">Book up to ${L.ahead} days ahead · stays of up to ${L.maxNights} nights · up to ${L.units} unit${L.units === 1 ? '' : 's'} per request.</p>
           <div className="bk-beds">
             <div><b>Units</b><span className="hint">One unit per person: for you and friends or family in the same room${room ? ' · up to ' + maxBeds : ''}.</span></div>
             <div className="bk-step">

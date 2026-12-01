@@ -1,6 +1,6 @@
 # Tuluyan Inn — CodeIgniter 4
 
-Tuluyan Inn is a hotel/dormitory management system using CodeIgniter 4, PHP, SQLite, and a React (UMD + htm, no build step) browser interface.
+Tuluyan Inn is a hostel management system using CodeIgniter 4, PHP, SQLite, and a React (UMD + htm, no build step) browser interface.
 
 ## Requirements
 
@@ -56,7 +56,7 @@ The admin owns the master data and the decisions; the employee does the day-to-d
 | Billing & Payments (add, edit, delete charges; record payments) | Billing & Payments (record payments and print receipts only) | A bill is created automatically for every allocation; payments by Cash or GCash (reference number required); a payment recorded by the employee → admin Billing bell |
 | Maintenance Requests (all, delete) | Maintenance Requests (report, update status) | New request / status change → the other side; resolved → the reporter. "Take room out of service" puts the room in Maintenance until the last request is resolved |
 | Announcements (post with audience) | Announcements (read) | New post → employees; posts for All or Guests also show on the guest page |
-| Reports (occupancy, visitors, financial) | Reports (occupancy, visitors) | Financial data is never sent to employees |
+| Reports (occupancy, visitors, front desk, financial) | – | Admin only; employees have no Reports module |
 | Settings → Hotel (⋮ menu; hotel profile, online reservations on/off) | – | Settings change → employee bell |
 | Activity Logs | – | Every action by every role is logged together with the role |
 | Settings → Backup & Restore (⋮ menu) | – | Admin password required; restore or demo reset → employee bell |
